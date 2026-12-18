@@ -18,7 +18,7 @@ RUN set -eu; mkdir src-tauri/src; touch src-tauri/src/main.rs; \
     target="$arch-unknown-linux-gnu"; \
     if [ "$TARGETARCH" != "$(dpkg --print-architecture)" ]; then \
       dpkg --add-architecture "$TARGETARCH"; apt-get update; \
-      apt-get install -y --no-install-recommends "gcc-$arch-linux-gnu" "libssl-dev:$TARGETARCH"; \
+      apt-get install -y --no-install-recommends "gcc-$(echo "$arch" | tr _ -)-linux-gnu" "libc6-dev-$TARGETARCH-cross" "libssl-dev:$TARGETARCH"; \
       rustup target add "$target"; \
       export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_LIBDIR="/usr/lib/$arch-linux-gnu/pkgconfig"; \
       export "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_LINKER=$arch-linux-gnu-gcc"; \

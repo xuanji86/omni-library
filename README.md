@@ -1,38 +1,124 @@
-# Omni Library 0.3.0
+<div align="center">
 
-单人书库。Tauri 2 桌面端、浏览器共用 React 界面，桌面与 Web 服务共用 Rust 核心。默认空库，不附带书目、下载源、账号或访问令牌。
+# Omni Library
 
-## 桌面
+**一个人的数字书房。桌面离线阅读，多台设备共用你的服务器。**
 
-直接打开应用，默认使用本机库。无须运行服务端。原有桌面数据目录与应用标识保持不变。支持 EPUB、PDF、公共书目包、封面墙、搜索、系列排序、收藏、阅读记录、版本管理、下载中心和回收站。入库、阅读和检索本地文件可离线使用。在线刮削、下载和账号服务按需联网。
+[![Build](https://github.com/xuanji86/omni-library/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/xuanji86/omni-library/actions/workflows/build.yml)
 
-点标题旁的服务器图标，输入服务根地址和令牌。仅本机回环地址可用 HTTP，其他地址须为 HTTPS。断开或完全退出后回到本机库。两个库的内容互相独立，连接不会上传本机藏书、来源、个人记录或钥匙串。连接后导入的文件会传给服务端。断网时不会把远程修改写到本地。
+简体中文 · [English](README.en.md)　 /　 [下载](#下载)　 [自部署](#自部署)　 [开发](#开发)
+
+</div>
+
+![按系列排列的封面墙，左侧可筛选收藏、阅读进度与出版年份](docs/library-zh.jpg)
+
+<p align="center"><sub>Omni Library 0.3.0　·　Web 深色模式　·　图中为虚构书目，首次启动为空库</sub></p>
+
+## 从一本书开始
+
+拖入 EPUB 或 PDF，核对书名和语言，再把它放进自己的书架。一本书的原文、译本和修订版可以归在同一部作品下，保留各自的封面与文件。拖动侧栏里的系列，封面墙会跟着重新排列。
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 找回读到一半的书 | 从「在读」进入，按语言、系列或出版年份缩小范围 |
+| 整理整套作品 | 批量补全书目信息和封面，锁定想保留的手动修改 |
+| 管理多个版本 | 核对重复文件，保留不同语言和版次，从回收站恢复误删版本 |
+| 在另一台设备继续整理 | 连接同一台服务器，刷新书库查看最新收藏与阅读状态 |
+
+## 下载
+
+打开 [GitHub Actions](https://github.com/xuanji86/omni-library/actions/workflows/build.yml)，选择一次成功的构建，从页面底部 **Artifacts** 下载对应平台的压缩包。
+
+| 环境 | 架构 | 包内文件 |
+| --- | --- | --- |
+| macOS 14+ | Apple Silicon · Intel | DMG、应用 ZIP |
+| Windows | x64 | EXE、MSI |
+| Linux | x64 | AppImage、DEB、RPM |
+| Web 服务端 | Linux x64 | 服务程序与前端静态文件 |
+| Docker | AMD64 · ARM64 | [GHCR 镜像](https://github.com/xuanji86/omni-library/pkgs/container/omni-library) |
+
+桌面版可以独立运行，无需安装 Docker。构建产物尚未使用发行证书签名或通过 Apple 公证。
+
+### 选择书库
+
+| | 本机书库 · 默认 | 服务端书库 |
+| --- | --- | --- |
+| 打开方式 | 直接启动桌面应用 | 桌面标题旁的服务器按钮，或浏览器 |
+| 数据位置 | 当前设备的应用数据目录 | 自己部署的服务器 |
+| 文件操作 | 打开阅读、在文件夹中显示 | 上传文件入库，按需下载到设备 |
+| 适合 | 单机使用、离线阅读 | 在多台设备间共享同一份书库 |
+
+**两份书库相互独立。** 连接不会同步本机藏书、下载源、阅读记录或钥匙串。连接期间的修改写入服务器，断网时不会转写到本机。断开连接或完全退出桌面应用后，重新使用本机书库。
 
 ## 自部署
 
-在项目目录创建独立随机令牌，保存到自己的密码管理器。首次启动使用空的命名卷。以下命令只在令牌文件不存在时创建。
+在仓库根目录运行以下命令。首次启动会创建独立的数据卷，默认只监听本机回环端口。
 
 ```sh
 (umask 077; set -C; openssl rand -hex 32 > omni-token)
 docker compose up -d --build
+curl --fail http://127.0.0.1:8787/healthz
 ```
 
-使用 http://127.0.0.1:8787 打开浏览器界面，或在桌面端连接这个地址。Linux 上若容器无法读取只读令牌文件，请为容器用户 UID 10001 单独授予读权限。远程使用时通过可信 HTTPS 反向代理转发到回环端口，转发 Authorization，按上传需要设置请求大小、超时，禁用请求体和鉴权头日志。不要公开数据卷或裸 HTTP 端口。更换令牌后重建容器。
+打开 [本机书库服务](http://127.0.0.1:8787)，输入 `omni-token` 文件中的令牌。桌面端填写相同的根地址和令牌即可连接。浏览器刷新或桌面进程退出后需重新输入令牌。
 
-也可解压 Linux Web 构建产物，在含 dist 的目录运行服务。首次启动使用独立的空目录，禁止与桌面程序共用数据。服务端启动时独占目录。
+> [!IMPORTANT]
+> **只供一个人使用。** 持有令牌的设备均可修改、删除书籍，管理来源并使用服务端已登录的账号。跨设备访问请使用可信的 HTTPS 反向代理，不要公开 HTTP 端口。妥善保管令牌，避免同时编辑同一条记录。
+
+<details>
+<summary><strong>服务配置、远程访问与备份</strong></summary>
+
+也可以解压 Linux 服务端归档，在包含 `dist` 的目录运行以下命令。
 
 ```sh
 OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server
 ```
 
-默认 OMNI_BIND 为 127.0.0.1:8787，OMNI_WEB 为 dist。可用 OMNI_TOKEN 代替令牌文件。/healthz 公开版本号，/api/v1 下的操作均需 Bearer 令牌。持有令牌即拥有完整书库权限，包括修改、删除、来源管理及使用已登录的账号会话。仅供同一人可信设备使用。浏览器刷新后重新登录，桌面进程退出后清除连接。浏览器和桌面均不主动保存令牌。客户端手动刷新查看其他设备的改动，下载记录版本冲突需重新加载，其他编辑请避免同时修改同一条记录。
+| 环境变量 | 默认值或用途 |
+| --- | --- |
+| `OMNI_TOKEN_FILE` | 令牌文件路径，优先于 `OMNI_TOKEN`。使用 32 至 256 个可打印、无空格的随机 ASCII 字符 |
+| `OMNI_BIND` | 原生服务默认 `127.0.0.1:8787`，Compose 仅向宿主机回环地址发布端口 |
+| `OMNI_DATA` | 原生服务默认 `server-data`，容器使用 `/data`。首次启动需独立空目录 |
+| `OMNI_WEB` | 原生服务默认 `dist`，容器使用 `/web` |
 
-服务端管理下载和入库，按需下载到当前设备。上传上限为文档 256 MiB、封面 20 MiB、书目包 2 GiB。原版私人目录迁移、系统钥匙串、在文件夹显示等仅限本机模式。仅使用可信的书目包和来源。服务器不提供静态数据加密或匿名传输。完整备份需停服后备份整个数据卷，并单独保管访问令牌。导出公共书目不含个人数据。
+- **权限**　Linux 上若容器无法读取令牌文件，单独授予 UID 10001 读权限。轮换令牌后重建容器。
+- **代理**　转发 Authorization，关闭敏感日志。上传上限为文档 256 MiB、封面 20 MiB、书目包 2 GiB，按需设置代理限制与超时。
+- **备份**　停服后备份整个数据卷，另行保管令牌。导出公共书目只含书目与封面，无法恢复私人文件或阅读记录。普通书库未提供静态加密。
+- **联网**　不内置下载源。元数据查询、获取封面、账号服务及下载会按需联网。只导入可信的数据包与来源。原版私人目录迁移和系统钥匙串功能限本机使用。
 
-## 构建与验证
+</details>
 
-使用 Node.js 24、Rust 1.92 和平台 Tauri 2 开发依赖。运行 npm ci、npx playwright install chromium、bash scripts/check.sh。npm run tauri dev 启动桌面开发模式。bash scripts/build.sh 在 macOS 构建本机临时签名应用。单独构建 Web 使用 npm run build 和 cargo build --locked --release -p omni-server。
+## 开发
 
-推送 main、版本标签、PR 或手动运行 Actions，构建 Linux x64、Windows x64、macOS Apple Silicon / Intel 和 Linux Web 归档。main 和版本标签推送还会发布 linux/amd64、linux/arm64 容器到仓库对应的 GHCR 包。版本标签创建草稿发布。产物未经发行证书签名或公证。
+React 界面与 Rust 核心各维护一份。桌面端经 Tauri IPC 访问本机库，远程模式和浏览器通过同一套 HTTP 接口访问 Axum 服务。
 
-提交前运行 node scripts/check-release.mjs 检查暂存区，再审阅 git diff --cached。禁止提交个人目录、验证截图、真实测试数据、来源或凭据。自动检查不能识别源码中任意形式的敏感内容。
+| 模块 | 职责 |
+| --- | --- |
+| [src](src) | React 界面、离线与远程连接、文件选择 |
+| [src-tauri](src-tauri) | 原生窗口、系统集成与桌面 HTTP 客户端 |
+| [omni-core](crates/omni-core) | SQLite、书目、文件版本、封面、下载与个人记录 |
+| [omni-server](crates/omni-server) | Bearer 鉴权、文件传输和 Web 静态资源 |
+
+准备 Node.js 24、Rust 1.92 和 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
+
+```sh
+npm ci
+npm run tauri -- dev
+```
+
+<details>
+<summary><strong>构建、测试与发布检查</strong></summary>
+
+```sh
+npx playwright install chromium
+bash scripts/check.sh
+bash scripts/build.sh
+npm run build
+cargo build --locked --release -p omni-server
+```
+
+[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会发布多架构容器镜像。版本标签还会创建包含校验和的草稿发布。
+
+提交前执行 `node scripts/check-release.mjs`，再审阅 `git diff --cached`。只允许虚构测试数据和已经核验的演示截图。不要提交私人书目、个人记录、来源清单、令牌或真实书库截图。
+
+</details>

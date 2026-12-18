@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 const git = (...args) => execFileSync('git', args)
 const fixtures = {
+  'docs/library-en.jpg': '627c0c6b578e263b9b5bf96dec5a93b1b54c995eb7b0180ddfca7ea80c9144ff',
+  'docs/library-zh.jpg': 'd0975af292dc6e701d8063fc2130c2a7ced34126795284d01eb85c30bc4df118',
   'tests/fixtures/example.epub': '0a5cafc5d5504cea3db9d6b7e97d5a0ee182b84b123b391cf75465432a8c05af',
   'tests/fixtures/note.pdf': '8c80d856d5a250f7a994339e35483d2c9e996a307b68812664f095ae59337b64',
   'tests/fixtures/test.stcatalog': '962f3f64ae743839d17f91fa0dbbed92c22320a3112024e8d32218a693b22726',
 }
 const allowed = [
-  /^(?:\.gitattributes|\.gitignore|\.dockerignore|\.prettierrc|README\.md|Cargo\.(?:toml|lock)|rust-toolchain\.toml|package(?:-lock)?\.json|tsconfig\.json|index\.html|Dockerfile|compose\.yaml)$/,
+  /^(?:\.gitattributes|\.gitignore|\.dockerignore|\.prettierrc|README(?:\.en)?\.md|Cargo\.(?:toml|lock)|rust-toolchain\.toml|package(?:-lock)?\.json|tsconfig\.json|index\.html|Dockerfile|compose\.yaml)$/,
   /^\.github\/workflows\/build\.yml$/,
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
   /^src-tauri\/(?:src\/\w+\.rs|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
@@ -26,7 +28,7 @@ for (const entry of entries) {
     assert.equal(
       createHash('sha256').update(content).digest('hex'),
       fixtures[file],
-      'Only verified synthetic test data is permitted',
+      'Only verified synthetic fixtures and demo screenshots are permitted',
     )
     continue
   }

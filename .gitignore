@@ -56,3 +56,7 @@
 !/tests/fixtures/note.pdf
 !/.gitattributes
 !/tests/desktop.mjs
+!/README.en.md
+!/docs/
+!/docs/library-zh.jpg
+!/docs/library-en.jpg
