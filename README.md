@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="src-tauri/icons/128x128.png" width="88" height="88" alt="" />
+
 # Omni Library
 
 **一个人的数字书房。桌面离线阅读，多台设备共用你的服务器。**

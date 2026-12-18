@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="src-tauri/icons/128x128.png" width="88" height="88" alt="" />
+
 # Omni Library
 
 **A personal library for offline reading and a self-hosted collection across devices.**
