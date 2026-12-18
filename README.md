@@ -19,7 +19,7 @@ docker compose up -d --build
 
 使用 http://127.0.0.1:8787 打开浏览器界面，或在桌面端连接这个地址。Linux 上若容器无法读取只读令牌文件，请为容器用户 UID 10001 单独授予读权限。远程使用时通过可信 HTTPS 反向代理转发到回环端口，转发 Authorization，按上传需要设置请求大小、超时，禁用请求体和鉴权头日志。不要公开数据卷或裸 HTTP 端口。更换令牌后重建容器。
 
-也可解压 Linux Web 构建产物，在含 dist 的目录运行服务。使用独立目录，禁止与运行中的桌面程序共用数据。服务端启动时独占目录。
+也可解压 Linux Web 构建产物，在含 dist 的目录运行服务。首次启动使用独立的空目录，禁止与桌面程序共用数据。服务端启动时独占目录。
 
 ```sh
 OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server

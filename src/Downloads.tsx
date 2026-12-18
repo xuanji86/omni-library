@@ -72,6 +72,17 @@ export function Downloads(props: DownloadProps) {
   const [busy, setBusy] = useState<string[]>([])
   const locks = useRef(new Set<string>())
   const current = useRef<Job[]>([])
+  // Bind the revision to this queue. A late write from a previous view cannot
+  // borrow a newer revision after the user refreshes the server library.
+  const revision = useRef('')
+  async function remoteHistory(items?: Job[]) {
+    const result = await api<{ revision: string; items: Job[] }>(
+      'history',
+      items ? { revision: revision.current, items } : {},
+    )
+    revision.current = result.revision
+    return result.items.map(({ saved, ...job }) => ({ ...job, needsSave: false }))
+  }
   const journal = useRef(Promise.resolve(true))
   const handled = useRef<DownloadRequest | null>(null)
   const activeCount = jobs.filter((j) => active(j) || busy.includes(j.id)).length
@@ -84,7 +95,8 @@ export function Downloads(props: DownloadProps) {
     if (persist) {
       journal.current = journal.current
         .then(async () => {
-          await api('history', { items: history(next) })
+          if (remote) await remoteHistory(history(next))
+          else await api('history', { items: history(next) })
           setError((old) => (old.startsWith(t('下载历史保存失败：')) ? '' : old))
           return true
         })
@@ -102,7 +114,8 @@ export function Downloads(props: DownloadProps) {
 
   useEffect(() => {
     let disposed = false
-    api<Job[]>('history')
+    const load = remote ? remoteHistory() : api<Job[]>('history')
+    load
       .then((items) => {
         if (disposed) return
         if (

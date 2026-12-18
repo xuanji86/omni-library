@@ -34,6 +34,7 @@ function App() {
     [request, send] = useState<DownloadRequest | null>(null)
   const [choices, options] = useState<Work[]>([]),
     [url, link] = useState('')
+  const [generation, reload] = useState(0)
   const seq = useRef(0),
     previous = useRef<number[]>([])
   const refresh = useCallback(async (focus?: number) => {
@@ -80,7 +81,15 @@ function App() {
     task(t)
   }
   function panelFor(name: string) {
-    if (name === 'refresh') return start()
+    if (name === 'refresh') {
+      void Promise.all([markQueue.current, saveQueue.current])
+        .then(() => refresh())
+        .then(() => {
+          if (!active) reload((n) => n + 1)
+        })
+        .catch((e) => say(String(e)))
+      return
+    }
     if (name === 'manual') return edit({ kind: 'manual' })
     if (name === 'batch') return edit({ kind: 'batch', works: rows })
     if (name === 'import' || name === 'folder') {
@@ -310,7 +319,7 @@ function App() {
         {work && (
           <Inspector
             {...props}
-            key={work.id}
+            key={generation + ':' + work.id}
             work={work}
             busy={busy}
             prev={index > 0 ? rows[index - 1] : undefined}
@@ -337,6 +346,7 @@ function App() {
         <Preferences {...props} panel={panelFor} initialPage={panel === 'zlibrary' ? 'Z-Library' : '首页'} />
       )}
       <Downloads
+        key={generation}
         {...props}
         panel={panel === 'jobs' || panel === 'sources' || panel === 'provider' ? panel : null}
         request={request}

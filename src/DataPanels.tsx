@@ -69,8 +69,8 @@ export function DataPanel({
       if (
         !(await confirm(
           action === 'install'
-            ? '仅使用可信数据包。导入将切换公共书目，保留本机藏书和上一份公共书目。'
-            : '恢复上一版公共书目？本机版本与个人记录将保留。',
+            ? '仅使用可信数据包。导入将切换公共书目，保留已有藏书和上一份公共书目。'
+            : '恢复上一版公共书目？已有版本与个人记录将保留。',
           { title: t('切换书目'), kind: 'warning' },
         ))
       )
@@ -105,7 +105,7 @@ export function DataPanel({
     run(async () => {
       await changeEdition(e, 'restore')
       await refresh()
-      notify('已恢复本机版本')
+      notify('已恢复图书版本')
     })
   }
   const info = legacy?.preview
@@ -198,7 +198,7 @@ export function DataPanel({
                     run(async () => {
                       if (
                         op === 'reindex' &&
-                        !(await confirm('重建本机索引并重新读取文件？', { title: name }))
+                        !(await confirm('重建当前书库索引并重新读取文件？', { title: name }))
                       )
                         return
                       const res = await api('maintenance', { maintenance: op })

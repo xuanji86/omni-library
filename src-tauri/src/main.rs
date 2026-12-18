@@ -2,14 +2,11 @@
 mod remote;
 use omni_core::{storage, Result, Runtime};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::{
     fs,
     io::{BufRead, Write},
-};
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::Ordering,
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -20,9 +17,16 @@ async fn server(
     kind: String,
     req: Value,
 ) -> std::result::Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<remote::Remote>().run(&kind, req))
-        .await
-        .map_err(|_| "连接任务中断".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        if kind == "download" {
+            app.state::<Runtime>()
+                .guard_export(req["local"].as_str().unwrap_or_default())
+                .map_err(|e| e.to_string())?;
+        }
+        app.state::<remote::Remote>().run(&kind, req)
+    })
+    .await
+    .map_err(|_| "连接任务中断".to_owned())?
 }
 
 #[tauri::command]
@@ -198,7 +202,11 @@ fn main() {
                     api, code: None, ..
                 } => {
                     if let Some(w) = _app.get_webview_window("main") {
-                        if _app.state::<Runtime>().busy.load(Ordering::SeqCst) {
+                        if _app
+                            .state::<Runtime>()
+                            .busy
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                        {
                             api.prevent_exit();
                             let _ = w.show();
                             let _ = w.emit("omni-quit", ());
@@ -312,10 +320,15 @@ fn browser_fixture() -> Result<()> {
     }
     let d = tempfile::tempdir()?;
     let rt = Runtime::new(d.path().join("library"), d.path().join("legacy"))?;
+    let bridge = remote::Remote::default();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let (op, args): (String, Value) = serde_json::from_str(&line?)?;
-        let response = if op == "thumbnail" {
+        let response: Result<Value> = if op == "server" {
+            bridge
+                .run(args["kind"].as_str().unwrap(), args["req"].clone())
+                .map_err(Into::into)
+        } else if op == "thumbnail" {
             storage::thumbnail(
                 &rt.home,
                 args["key"].as_str().unwrap(),

@@ -17,5 +17,20 @@
   "请等待下载任务完成后再切换。": "Wait for active downloads to finish before switching.",
   "下载到设备": "Download to device",
   "按需保存到设备": "Save to device on demand",
-  "凭据经当前服务端转交，登录会话由使用该令牌的客户端共享。": "This server forwards your credentials. All clients using this token share the signed-in session."
+  "凭据经当前服务端转交，登录会话由使用该令牌的客户端共享。": "This server forwards your credentials. All clients using this token share the signed-in session.",
+  "服务端藏书": "Server library",
+  "服务端版本": "Server editions",
+  "添加服务端版本…": "Add server edition…",
+  "偏好保存在服务端": "Preferences are shared on this server",
+  "新建服务端书目": "New server entry",
+  "服务端数据": "Server data",
+  "加入服务端藏书": "Add to server library",
+  "下载完成后自动加入服务端藏书": "Automatically add downloads to the server library",
+  "恢复服务端默认偏好？藏书、下载记录和来源都会保留。": "Reset shared preferences? Books, download history and sources will be kept.",
+  "将替换服务端来源清单。新来源默认关闭，核对后可逐一启用。": "Replace server sources? Imported sources are disabled until you enable them.",
+  "支持 .omnicatalog 和 .stcatalog。仅导出公共书目和封面，不含个人记录、下载源和书籍文件。": "Export only the public catalog and covers, excluding records, sources and books.",
+  "上传图书": "Upload books",
+  "上传图书…": "Upload books…",
+  "上传文件夹…": "Upload folder…",
+  "选取 EPUB 或 PDF 上传到服务端，也可先导入书目数据包。": "Select EPUB or PDF files to upload, or import a catalog first."
 }

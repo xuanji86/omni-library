@@ -4,7 +4,6 @@ import * as dialog from '@tauri-apps/plugin-dialog'
 export const desktop = '__TAURI_INTERNALS__' in window
 export let remote: string | null = null
 let bearer = ''
-let revision = ''
 const files = new Map<string, File>()
 let serial = 0
 export function picked(list: FileList) {
@@ -119,11 +118,6 @@ export async function remoteCall(op: string, input: object) {
     return
   }
   const { path, ...args } = input as Args
-  if (op === 'history') {
-    const data = await transfer('rpc', op, args.items ? { ...args, revision } : args)
-    revision = data.revision
-    return data.items.map(({ saved, ...job }: Args) => ({ ...job, needsSave: false }))
-  }
   if (typeof path === 'string' && path) {
     if (op === 'save_download' || op === 'preferences_export' || args.action === 'export') {
       await transfer(

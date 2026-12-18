@@ -234,6 +234,9 @@ impl Runtime {
             _ => Err("不支持的命令".into()),
         }
     }
+    pub fn guard_export(&self, path: &str) -> Result<()> {
+        self.guard(path, false)
+    }
     fn guard(&self, s: &str, dir: bool) -> Result<()> {
         let path = Path::new(s);
         if !path.is_absolute() {
@@ -309,13 +312,15 @@ impl Runtime {
             })
             .ok_or("未找到本机版本")?;
         let path = paths::managed_path(&books, item)?;
-        require(paths::checksum(&path)? == item["sha256"], "文件校验不一致")?;
-        Ok(fs::File::open(path)?)
+        let file = fs::File::open(path)?;
+        drop(_gate);
+        paths::verified(file, &item["sha256"])
     }
 
     pub fn ready_file(&self, id: &str) -> Result<fs::File> {
         let _gate = self.library.lock().map_err(|_| "服务状态异常")?;
-        let (file, _, _) = downloads::pickup(&self.home, id)?;
-        Ok(file)
+        let (file, info) = downloads::open_ready(&self.home, id)?;
+        drop(_gate);
+        paths::verified(file, &info["sha256"])
     }
 }

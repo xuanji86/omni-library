@@ -171,8 +171,7 @@ pub fn edition_path(
     Ok((path, version))
 }
 
-fn digest<D: Digest>(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path)?;
+fn digest<D: Digest>(file: &mut fs::File) -> Result<String> {
     let mut hash = D::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -186,10 +185,18 @@ fn digest<D: Digest>(path: &Path) -> Result<String> {
 }
 
 pub fn checksum(path: &Path) -> Result<String> {
-    digest::<Sha256>(path)
+    digest::<Sha256>(&mut fs::File::open(path)?)
 }
 pub fn md5(path: &Path) -> Result<String> {
-    digest::<Md5>(path)
+    digest::<Md5>(&mut fs::File::open(path)?)
+}
+
+// Hash and stream the same open file, even if a later edit replaces the entry.
+pub fn verified(mut file: fs::File, expected: &serde_json::Value) -> Result<fs::File> {
+    use std::io::Seek;
+    crate::require(digest::<Sha256>(&mut file)? == *expected, "文件校验不一致")?;
+    file.rewind()?;
+    Ok(file)
 }
 
 #[cfg(test)]

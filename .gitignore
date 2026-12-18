@@ -55,3 +55,4 @@
 !/tests/fixtures/README.md
 !/tests/fixtures/note.pdf
 !/.gitattributes
+!/tests/desktop.mjs

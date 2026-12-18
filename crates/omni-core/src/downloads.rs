@@ -594,7 +594,7 @@ fn copy_verified(
     Ok(crate::hex_digest(sha.finalize()))
 }
 
-fn open_ready(home: &Path, id: &str) -> Result<(File, Value)> {
+pub(crate) fn open_ready(home: &Path, id: &str) -> Result<(File, Value)> {
     require(is_token(id), INVALID)?;
     let info = ready_status(home, &open_db(home)?, id)?;
     require(info["state"] == "ready", EXPIRED)?;

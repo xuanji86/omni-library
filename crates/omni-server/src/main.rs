@@ -301,9 +301,13 @@ async fn main() -> omni_core::Result<()> {
     }
     fs::create_dir_all(&home)?;
     let home = home.canonicalize()?;
+    // Never adopt an existing desktop library or other personal directory by mistake.
+    let marker = home.join(".server-lock");
     if home.starts_with(&assets)
         || assets.starts_with(&home)
         || home.join("Mirrors/keychain-host").exists()
+        || marker.is_symlink()
+        || (!marker.is_file() && fs::read_dir(&home)?.next().is_some())
     {
         return Err("Use a separate server data directory".into());
     }
@@ -311,7 +315,7 @@ async fn main() -> omni_core::Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(home.join(".server-lock"))?;
+        .open(marker)?;
     lock.try_lock()
         .map_err(|_| "This server data directory is already in use")?;
     let rt = Runtime::new(home.clone(), home.with_file_name(".desktop-only"))?;

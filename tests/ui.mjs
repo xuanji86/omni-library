@@ -1,6 +1,5 @@
 import { chromium } from 'playwright'
-import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
+import { desktopDriver } from './desktop.mjs'
 import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,31 +13,8 @@ fs.mkdirSync(out, { recursive: true })
 for (const name of ['example.epub', 'note.pdf', 'test.stcatalog']) {
   fs.copyFileSync(path.join('tests/fixtures', name), path.join(tmp, name))
 }
-const helper = spawn('cargo', ['test', '--release', 'browser_fixture', '--', '--nocapture'], {
-  cwd: 'src-tauri',
-  env: { ...process.env, OMNI_BROWSER_TEST: '1' },
-  stdio: ['pipe', 'pipe', 'inherit'],
-})
-const pending = []
-createInterface({ input: helper.stdout }).on('line', (line) => {
-  if (!line.startsWith('OMNI:')) return
-  const r = JSON.parse(line.slice(5)),
-    { ok, fail } = pending.shift()
-  if (r.error) fail(Error(r.error))
-  else ok(r.ok)
-})
-const exited = new Promise((resolve) =>
-  helper.on('exit', (n) => {
-    for (const p of pending) p.fail(Error('rust driver exited ' + n))
-    resolve(n)
-  }),
-)
-function dispatch(op, args = {}) {
-  return new Promise((ok, fail) => {
-    pending.push({ ok, fail })
-    helper.stdin.write(JSON.stringify([op, args]) + '\n')
-  })
-}
+const driver = desktopDriver()
+const { dispatch } = driver
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 const origin = 'http://127.0.0.1:' + server.httpServer.address().port
 const b = await chromium.launch({ executablePath: process.env.CHROME_PATH })
@@ -60,35 +36,7 @@ await p.route('**/*', (r) => {
   return r.continue()
 })
 let picked
-await p.exposeFunction('invokeOmni', async (cmd, a) => {
-  if (cmd === 'server' && a.kind === 'status') return null
-  // Browser request interception does not cover requests from the native backend.
-  if (
-    cmd === 'library' &&
-    ((a.op === 'provider' && !['status', 'configure'].includes(a.args?.action ?? 'status')) ||
-      (a.op === 'mirrors' && a.args?.action === 'test') ||
-      a.op === 'enqueue')
-  ) {
-    errors.push('unexpected external operation ' + a.op)
-    throw Error('Offline UI test')
-  }
-  if (cmd === 'library') return dispatch(a.op, a.args)
-  if (cmd === 'thumbnail') return dispatch(cmd, a)
-  if (cmd === 'plugin:dialog|open') return picked
-  if (cmd === 'plugin:dialog|confirm') return true
-  if (cmd === 'plugin:deep-link|get_current') return null
-  if (cmd.startsWith('plugin:event|')) return 1
-  throw Error('Unexpected command ' + cmd)
-})
-await p.addInitScript(() => {
-  window.__TAURI_INTERNALS__ = {
-    invoke: window.invokeOmni,
-    transformCallback: () => 42,
-    unregisterCallback: () => {},
-    metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-  }
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
-})
+await driver.attach(p, errors, () => picked)
 const btn = (name) => p.getByRole('button', { name, exact: typeof name === 'string' })
 const click = (name) => btn(name).click()
 const snap = (name) => p.screenshot({ path: path.join(out, name + '.png') })
@@ -376,7 +324,6 @@ try {
 } finally {
   await b.close()
   await server.close()
-  helper.stdin.end()
-  assert.equal(await exited, 0)
+  assert.equal(await driver.close(), 0)
   fs.rmSync(tmp, { recursive: true })
 }

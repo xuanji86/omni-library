@@ -29,8 +29,9 @@ export function ConnectionPanel({
       className="group connection"
       onSubmit={(e) => {
         e.preventDefault()
+        if (blocked || busy || remote) return
         const values = new FormData(e.currentTarget)
-        e.currentTarget.reset()
+        e.currentTarget.querySelector<HTMLInputElement>('input[name=token]')!.value = ''
         void run(async () => {
           await connect(String(values.get('address') || ''), String(values.get('token')).trim())
           ready?.()

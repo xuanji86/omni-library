@@ -102,7 +102,12 @@ fn ready_survives_restart_and_verified_save_never_clobbers() -> Result<()> {
         &json!({"token":A,"path":export.path().join("book.exe")})
     )
     .is_err());
+    let rt = crate::Runtime::new(home.path().to_path_buf(), export.path().to_path_buf())?;
+    let mut served = Vec::new();
+    rt.ready_file(A)?.read_to_end(&mut served)?;
+    assert_eq!(served, b"book");
     fs::write(dir.join(A), b"oops")?;
+    assert!(rt.ready_file(A).is_err());
     assert!(save(home.path(), &args).is_err());
     open_db(home.path())?.execute("update ready set expires=0", [])?;
     assert!(pickup(home.path(), A).is_err());
