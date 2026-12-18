@@ -1,0 +1,188 @@
+import { invoke } from '@tauri-apps/api/core'
+import { remote, remoteCall, remoteFile } from './connection'
+export { open, save, confirm } from './connection'
+export type Fields = Record<string, string>
+export interface Local {
+  id: number
+  work: string
+  language: string
+  code: string
+  title: string
+  version: number
+  sha256: string
+  file: string
+  size?: number
+  trashID?: string
+  deletedAt?: number
+  sourceMD5?: string
+  cover?: string
+}
+export interface Variant {
+  title?: string
+  cover?: string
+  isbn?: string
+  hashes?: string[]
+  fields?: Fields
+}
+export interface Work {
+  publisherPreferred?: boolean
+  id: number
+  title: string
+  displayTitle: string
+  cat: string
+  series: string
+  lang: string
+  canon: boolean
+  nfiles: number
+  author?: string
+  stype?: string
+  sub?: string
+  cover?: string
+  pub?: string
+  fmts?: string
+  year?: number
+  no?: number
+  sord?: number
+  pages?: number
+  isbn?: string
+  legacy?: number[]
+  aliases?: number[]
+  withdrawnChoices?: number[]
+  local: Local[]
+  variants: Record<string, Variant>
+  edits: Fields
+  languageEdits: Record<string, Fields>
+  lockedFields: string[]
+  languageLocks: Record<string, string[]>
+  searchable: string
+  codes: string[]
+}
+export interface Edition {
+  md5: string
+  格式: string
+  大小: number
+  损坏?: string
+  下架?: string
+  收录时间?: string
+}
+export interface Detail {
+  files: Edition[]
+  meta?: {
+    isbn13?: string
+    出版社?: string
+    出版日期?: string
+    装帧?: string
+    封面画师?: string
+    简介?: string
+    页数?: number
+    来源?: string
+  }
+  isbn?: string
+}
+export interface Shelf {
+  books: Fields
+  series: Fields
+  reading: Fields
+}
+export interface Settings {
+  seriesOrder: string[]
+  external: string
+  order: string
+  theme: 'dark' | 'light' | 'system'
+  card: number
+  gap: number
+  rad: number
+  fit: boolean
+  author: boolean
+  year: boolean
+  number: boolean
+  counts: boolean
+  showLang: boolean
+  summary: boolean
+  font: number
+  spacing: number
+  hideBad: boolean
+  sort: string
+  descending: boolean
+  layout: string
+  lang: string
+  cat: string
+  series: string
+  canon: boolean
+  cover: boolean
+  parallel: number
+  timeout: number
+  format: string
+  mirror: string
+  autoCollect: boolean
+  directory: string
+  locale: string
+  hue: number
+  sat: number
+  motion: boolean
+}
+export interface Snapshot {
+  works: Work[]
+  languages: Fields
+  trash: Local[]
+  shelf: Shelf
+  lookupSources: string[]
+  active: string
+  previous?: string
+  empty: boolean
+  settings: Settings
+}
+export interface Result {
+  status: string
+  message: string
+  workID?: number
+  localFile?: string
+  counts?: number[]
+  issues?: string[]
+  pathName?: string
+}
+export const api = <T = Result>(op: string, args: object = {}): Promise<T> =>
+  remote ? remoteCall(op, args) : invoke<T>('library', { op, args })
+export const fileAction = (action: 'open' | 'reveal' | 'external', file: string, template = '') =>
+  remote ? remoteFile(action, file, template) : invoke<void>('local_file', { action, file })
+export const coverUrl = (key: string, width = 320) =>
+  remote ? api<string>('thumbnail', { key, width }) : invoke<string>('thumbnail', { key, width })
+export type PanelProps = {
+  data: Snapshot
+  refresh: (focus?: number) => Promise<void>
+  close: () => void
+  notify: (s: string) => void
+}
+export type DownloadRequest = { work: Work; code: string; file?: Edition; search?: boolean }
+export function size(n?: number) {
+  return n === undefined
+    ? '—'
+    : n < 1024
+      ? n + ' B'
+      : n < 1048576
+        ? Math.round(n / 1024) + ' KB'
+        : (n / 1048576).toFixed(1) + ' MB'
+}
+export function fields(w: Work, d: Detail, code: string): Fields {
+  const primary = code === w.lang,
+    m = primary ? d.meta : undefined,
+    v = w.variants[code]
+  return {
+    title: primary ? w.title : v?.title || w.local.find((l) => l.code === code)?.title || w.title,
+    author: w.author || '',
+    year: String(w.year || ''),
+    series: w.series,
+    no: String(w.no || ''),
+    cat: w.cat,
+    sub: w.sub || '',
+    language: code,
+    pub: m?.出版社 || (primary ? w.pub : '') || '',
+    isbn: m?.isbn13 || (primary ? d.isbn : v?.isbn) || '',
+    otherISBN: d.isbn || '',
+    pages: String(m?.页数 || ''),
+    date: m?.出版日期 || '',
+    summary: m?.简介 || '',
+    ...(v?.fields || {}),
+    ...(primary ? w.edits : w.languageEdits[code] || {}),
+  }
+}

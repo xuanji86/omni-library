@@ -1,0 +1,141 @@
+.dl {
+  color: var(--ink);
+  font-size: 13px;
+}
+.dl fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.dl fieldset:disabled {
+  opacity: 0.72;
+}
+.dl button {
+  white-space: nowrap;
+}
+.dl svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.dl p {
+  margin: 4px 0;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dl small {
+  color: var(--sub);
+  line-height: 1.45;
+  font-size: 11px;
+}
+.dl .dl-error {
+  color: #e37756;
+  overflow-wrap: anywhere;
+}
+.dl .dl-clip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.dl .dl-wrap {
+  flex-wrap: wrap;
+}
+.dl-fields {
+  display: grid;
+  gap: 10px 15px;
+  align-items: center;
+  grid-template-columns: max-content minmax(0, 1fr);
+  padding: 14px;
+  background: color-mix(in srgb, var(--control) 60%, transparent);
+  border-radius: 10px;
+}
+.dl-fields label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.dl-fields input[type='number'] {
+  width: 78px;
+}
+.dl-heading {
+  margin-top: 18px;
+  margin-bottom: 9px;
+}
+.dl-row {
+  border-bottom: 1px solid var(--rule);
+  padding: 11px 2px;
+  overflow-wrap: anywhere;
+}
+.dl-row .grow {
+  min-width: 0;
+}
+.dl-row:last-child {
+  border-bottom: 0;
+}
+.dl-empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  min-height: 100px;
+  align-content: center;
+  margin: 0;
+  gap: 6px;
+  color: var(--sub);
+}
+.dl .dl-empty svg {
+  width: 32px;
+  height: 32px;
+  opacity: 0.65;
+}
+.dl-mirrors,
+.dl-results,
+.dl-history {
+  overflow: auto;
+  scrollbar-width: thin;
+  max-height: 35vh;
+}
+.dl-history {
+  max-height: 64vh;
+}
+.dl-history .dl-row {
+  display: grid;
+  gap: 6px;
+}
+.dl-history .dl-row p {
+  margin: 0;
+}
+.dl-history .dl-row .line:first-child {
+  align-items: first baseline;
+}
+.dl-row > .dl-test {
+  text-align: right;
+  max-width: 28%;
+}
+.dl-add {
+  margin: 9px 0 4px;
+}
+.dl-add input:first-child {
+  width: 138px;
+}
+.dl-footer {
+  border-top: 1px solid var(--rule);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.dl-lane {
+  font-variant-numeric: tabular-nums;
+}
+.dl-lane small:last-child {
+  min-width: 48px;
+  text-align: right;
+}
+.dl-lane progress {
+  width: 100%;
+  height: 5px;
+  display: block;
+  margin-top: 3px;
+}

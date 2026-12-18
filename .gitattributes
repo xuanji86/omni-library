@@ -1,0 +1,2 @@
+tests/fixtures/*.* binary
+tests/fixtures/README.md text

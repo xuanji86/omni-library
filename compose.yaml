@@ -1,0 +1,21 @@
+services:
+  omni:
+    build: .
+    image: omni-library:local
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      OMNI_TOKEN_FILE: /run/secrets/omni_token
+    secrets:
+      - omni_token
+    volumes:
+      - library:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    stop_signal: SIGINT
+secrets:
+  omni_token:
+    file: ./omni-token
+volumes:
+  library:

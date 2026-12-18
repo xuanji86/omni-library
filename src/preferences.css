@@ -1,0 +1,124 @@
+.oprefs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.oprefs nav {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.oprefs nav button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  min-width: 76px;
+  border: 0;
+  background: transparent;
+  padding: 8px;
+}
+.oprefs nav button:hover {
+  background: var(--control);
+}
+.oprefs nav button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 21%, transparent);
+  color: var(--ink);
+}
+.oprefs nav button svg.lucide {
+  width: 20px;
+  height: 20px;
+}
+.oprefs > fieldset {
+  min-width: 0;
+  min-height: 0;
+  height: clamp(190px, 100dvh - 284px, 434px);
+  padding: 0 4px;
+  overflow: auto;
+  border: none;
+  margin: 0;
+}
+.oprefs section {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  margin: 0 0 12px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+}
+.oprefs section > label,
+.oprefs section > div,
+.oprefs section > button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 0;
+}
+.oprefs section > * + * {
+  border-top: 1px solid var(--rule);
+}
+.oprefs section > button {
+  background: none;
+  justify-content: flex-start;
+  border-radius: 0;
+  box-shadow: none;
+}
+.oprefs section > button:hover {
+  color: var(--accent);
+}
+.oprefs section > button svg:last-child {
+  margin-left: auto;
+}
+.oprefs section svg {
+  width: 16px;
+  height: 16px;
+}
+.oprefs section span {
+  flex: 1;
+}
+.oprefs select {
+  max-width: 64%;
+}
+.oprefs input[type='range'] {
+  width: min(45%, 250px);
+  padding: 0;
+  accent-color: var(--accent);
+}
+.oprefs output {
+  width: 31px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.oprefs-swatch {
+  height: 16px;
+  width: 16px;
+  border-radius: 50%;
+}
+.oprefs footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.oprefs footer small {
+  flex: 1;
+  overflow-wrap: anywhere;
+  max-height: 68px;
+  overflow: auto;
+}
+.oprefs p,
+.oprefs footer small {
+  color: var(--sub);
+  line-height: 1.55;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.oprefs h3 {
+  font-size: 13px;
+  margin: 20px 0 8px;
+}

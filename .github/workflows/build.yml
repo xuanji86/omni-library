@@ -1,0 +1,149 @@
+name: Omni Library
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: node scripts/check-release.mjs
+
+  tests:
+    needs: audit
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          rustup component add rustfmt clippy
+          npm ci
+          npx playwright install --with-deps chromium
+      - run: bash scripts/check.sh
+      - run: |
+          mkdir -p web
+          cp -R dist target/release/omni-server README.md web/
+          tar -czf omni-server-linux-amd64.tar.gz -C web .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-linux-amd64
+          path: omni-server-linux-amd64.tar.gz
+          if-no-files-found: error
+
+  desktop:
+    needs: audit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+      - run: rustup target add ${{ matrix.target }}
+      - run: npm ci
+      - run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+        env:
+          NO_STRIP: 'true'
+      - if: runner.os == 'macOS'
+        working-directory: target/${{ matrix.target }}/release/bundle/macos
+        run: |
+          codesign --force --deep --sign - 'Omni Library.app'
+          codesign --verify --deep --strict 'Omni Library.app'
+          ditto -c -k --keepParent 'Omni Library.app' 'Omni-Library-${{ matrix.target }}.zip'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            target/${{ matrix.target }}/release/bundle/*/*.deb
+            target/${{ matrix.target }}/release/bundle/*/*.rpm
+            target/${{ matrix.target }}/release/bundle/*/*.AppImage
+            target/${{ matrix.target }}/release/bundle/*/*.msi
+            target/${{ matrix.target }}/release/bundle/*/*.exe
+            target/${{ matrix.target }}/release/bundle/*/*.dmg
+            target/${{ matrix.target }}/release/bundle/macos/*.zip
+
+  image:
+    needs: tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: [desktop, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: |
+          for dir in artifacts/*; do
+            (cd "$dir" && zip -qr "../../$(basename "$dir").zip" .)
+          done
+          sha256sum ./*.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes ./*.zip SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

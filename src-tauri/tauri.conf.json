@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Omni Library",
+  "version": "0.3.0",
+  "identifier": "org.omnilibrary.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 15381 --strictPort",
+    "devUrl": "http://localhost:15381",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Omni Library",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 920,
+        "minHeight": 590,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'",
+      "capabilities": [
+        {
+          "identifier": "desktop",
+          "windows": ["main"],
+          "permissions": [
+            "core:default",
+            "core:window:allow-hide",
+            "core:window:allow-destroy",
+            "core:window:allow-start-dragging",
+            "dialog:allow-open",
+            "dialog:allow-save",
+            "dialog:allow-confirm",
+            "dialog:allow-message",
+            "deep-link:default"
+          ]
+        }
+      ]
+    }
+  },
+  "plugins": { "deep-link": { "desktop": { "schemes": ["omni"] } } },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

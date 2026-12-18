@@ -1,0 +1,16 @@
+[package]
+name = "omni-server"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.92"
+
+[dependencies]
+omni-core = { path = "../omni-core" }
+serde = {version = "1", features=["derive"]}
+serde_json = "1"
+axum = {version="0.8", features=["multipart"]}
+tokio = {version="1", features=["rt-multi-thread","net","macros","fs","io-util","signal","sync"]}
+tokio-util = {version="0.7", features=["io"]}
+tower-http = {version="0.6",features=["fs"]}
+tempfile = "3"
+subtle = "2"

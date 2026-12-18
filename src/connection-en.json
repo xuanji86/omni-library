@@ -1,0 +1,21 @@
+{
+  "书库连接": "Library connection",
+  "刷新书库": "Refresh library",
+  "服务端": "Server",
+  "服务端书库": "Server library",
+  "本机书库 · 离线模式": "Local library · Offline",
+  "连接书库": "Open library",
+  "更改将保存到共享书库。断开不会删除数据。": "Changes are saved to the shared library. Disconnecting keeps your data.",
+  "断开并返回本机书库": "Disconnect and return to local library",
+  "退出登录": "Sign out",
+  "连接后使用独立的服务端书库，不自动同步本机数据。重启应用后回到本机。": "Connect to a separate library without syncing local files. Restarting returns to your local library.",
+  "服务端地址": "Server URL",
+  "访问令牌": "Access token",
+  "仅在本次会话中保留令牌。": "The token is held in memory for this session only.",
+  "正在连接…": "Connecting…",
+  "连接服务端": "Connect to server",
+  "请等待下载任务完成后再切换。": "Wait for active downloads to finish before switching.",
+  "下载到设备": "Download to device",
+  "按需保存到设备": "Save to device on demand",
+  "凭据经当前服务端转交，登录会话由使用该令牌的客户端共享。": "This server forwards your credentials. All clients using this token share the signed-in session."
+}

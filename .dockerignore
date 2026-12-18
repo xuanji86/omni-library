@@ -1,0 +1,15 @@
+**
+!index.html
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/*.ts
+!src/*.tsx
+!src/*.css
+!src/*-en.json
+!src/en.json
+!Cargo.toml
+!Cargo.lock
+!src-tauri/Cargo.toml
+!crates/omni-*/Cargo.toml
+!crates/omni-*/src/**/*.rs
