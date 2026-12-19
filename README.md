@@ -14,7 +14,7 @@
 [![React](https://img.shields.io/badge/React-213849?style=flat&logo=react&logoColor=61dafb)](#开发)
 [![Docker](https://img.shields.io/badge/Docker-195aa2?style=flat&logo=docker&logoColor=ffffff)](#自部署)
 
-简体中文 · [English](README.en.md)　 /　 [下载](#下载)　 [自部署](#自部署)　 [开发](#开发)
+简体中文 · [English](README.en.md)　 /　 [下载](#下载)　 [书目指南](docs/catalog/README.md)　 [自部署](#自部署)　 [开发](#开发)
 
 </div>
 
@@ -49,6 +49,14 @@
 [SHA-256 校验清单](https://github.com/xuanji86/omni-library/releases/latest/download/SHA256SUMS) · [全部版本](https://github.com/xuanji86/omni-library/releases)
 
 桌面版可以独立运行，无需安装 Docker。构建产物尚未使用发行证书签名或通过 Apple 公证。
+
+### 制作与导入书目包
+
+[查看完整指南](docs/catalog/README.md) · [下载制作工具包和示例](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Catalog-Kit.zip)
+
+- **试用示例**　解压工具包，在「书目管理 → 书目数据包 → 选择书目包」中打开 `sample.omnicatalog`。这会切换当前公共目录，可用「恢复上一版」回退。
+- **自己制作**　填写 `books.csv`，按指南运行离线脚本，可附带封面。生成的包不包含正文、来源或个人记录。
+- **分享已有目录**　使用「导出公共书目」。手动新增的本机作品不会自动加入公共包。
 
 ### 选择书库
 
@@ -95,7 +103,7 @@ OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server
 - **权限**　Linux 上若容器无法读取令牌文件，单独授予 UID 10001 读权限。轮换令牌后重建容器。
 - **代理**　转发 Authorization，关闭敏感日志。上传上限为文档 256 MiB、封面 20 MiB、书目包 2 GiB，按需设置代理限制与超时。
 - **备份**　停服后备份整个数据卷，另行保管令牌。导出公共书目只含书目与封面，无法恢复私人文件或阅读记录。普通书库未提供静态加密。
-- **联网**　不内置下载源。元数据查询、获取封面、账号服务及下载会按需联网。只导入可信的数据包与来源。原版私人目录迁移和系统钥匙串功能限本机使用。
+- **联网**　不内置下载源。元数据查询、获取封面、账号服务及下载会按需联网。只导入可信的数据包与来源。钥匙串功能仅限 macOS 本机模式。
 
 </details>
 
@@ -128,7 +136,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会构建多架构镜像并推送到私有 GHCR。推送与应用版本一致的标签（如 `v0.3.0`）后，全部检查和构建通过才会自动发布安装包、Web 归档和 SHA-256 校验清单。
+[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会构建多架构镜像并推送到私有 GHCR。推送与应用版本一致的标签（如 `v0.3.1`）后，全部检查和构建通过才会自动发布安装包、Web 归档和 SHA-256 校验清单。
 
 提交前执行 `node scripts/check-release.mjs`，再审阅 `git diff --cached`。只允许虚构测试数据和已经核验的演示截图。不要提交私人书目、个人记录、来源清单、令牌或真实书库截图。
 

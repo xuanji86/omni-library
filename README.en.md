@@ -14,7 +14,7 @@
 [![React](https://img.shields.io/badge/React-213849?style=flat&logo=react&logoColor=61dafb)](#development)
 [![Docker](https://img.shields.io/badge/Docker-195aa2?style=flat&logo=docker&logoColor=ffffff)](#self-hosting)
 
-[简体中文](README.md) · English　 /　 [Downloads](#downloads)　 [Self-hosting](#self-hosting)　 [Development](#development)
+[简体中文](README.md) · English　 /　 [Downloads](#downloads)　 [Catalog guide](docs/catalog/README.en.md)　 [Self-hosting](#self-hosting)　 [Development](#development)
 
 </div>
 
@@ -49,6 +49,14 @@ Download an installer directly below or open the [latest release](https://github
 [SHA-256 checksums](https://github.com/xuanji86/omni-library/releases/latest/download/SHA256SUMS) · [All releases](https://github.com/xuanji86/omni-library/releases)
 
 The desktop app runs independently without Docker. Builds do not carry a distribution certificate or Apple notarization.
+
+### Create and import catalogs
+
+[Read the guide](docs/catalog/README.en.md) · [Download the kit and sample](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Catalog-Kit.zip)
+
+- **Try the sample**　Extract the kit and open `sample.omnicatalog` from Manage Books → Catalog → Choose catalog. This switches the public catalog. Choose Revert catalog to undo.
+- **Create your own**　Fill in `books.csv` and use the offline script. Covers are optional. Books, sources and personal records are excluded.
+- **Share a catalog**　Choose Export catalog. Locally created entries are not included.
 
 ### Choose a library
 
@@ -95,7 +103,7 @@ OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server
 - **Permissions**　On Linux give UID 10001 read access to the secret if necessary. Recreate the container when rotating the token.
 - **Proxy**　Forward Authorization and avoid logging headers or bodies. Allow up to 256 MiB for documents, 20 MiB for artwork and 2 GiB for catalog packages.
 - **Backups**　Stop the service and back up the entire data volume. Keep the token separately. Public catalog exports include only catalog data and covers. The library does not encrypt files at rest.
-- **Network**　No download sources are bundled. Metadata lookup, cover retrieval, provider accounts and downloads use the network on demand. Only import trusted packages and sources. Legacy private migration and Keychain integration are local desktop features.
+- **Network**　No download sources are bundled. Metadata lookup, cover retrieval, provider accounts and downloads use the network on demand. Only import trusted packages and sources. Keychain integration is available in local mode on macOS only.
 
 </details>
 
@@ -128,7 +136,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.0`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
+The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.1`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
 
 Before committing, run `node scripts/check-release.mjs` and review `git diff --cached`. Use only synthetic fixtures and verified demo screenshots. Never commit personal catalogs, records, source lists, tokens or screenshots of real libraries.
 

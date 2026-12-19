@@ -85,6 +85,31 @@ try {
   assert.equal((await rpc('history', { items: [], revision })).revision, revision)
   assert.deepEqual((await rpc('mirrors')).mirrors, [])
   assert.equal((await rpc('bootstrap')).works.length, 0)
+  // Build the documented example as a user would, then exercise the real importer.
+  const example = path.join(tmp, '示例 书目.omnicatalog')
+  const generate = () =>
+    spawnSync('python3', ['docs/catalog/make_catalog.py', 'docs/catalog/books.csv', example], {
+      encoding: 'utf8',
+    })
+  const built = generate()
+  assert.equal(built.status, 0, built.stderr)
+  const bytes = readFileSync(example)
+  assert.notEqual(generate().status, 0, 'must not replace a pre-existing package')
+  assert.deepEqual(readFileSync(example), bytes)
+  const form = new FormData()
+  form.append('request', JSON.stringify({ op: 'catalog', args: { action: 'install' } }))
+  form.append('file', new Blob([bytes]), 'sample.omnicatalog')
+  const install = await fetch(api + 'upload', {
+    method: 'POST',
+    headers: { Authorization: headers.Authorization },
+    body: form,
+  })
+  assert.equal(install.status, 200, await install.text())
+  const books = (await rpc('bootstrap')).works
+  assert.deepEqual(books.map((w) => w.title).sort(), ['Islands at Dawn', '山河手记'])
+  assert(books.every((w) => w.nfiles === 0 && !w.local.length))
+  await rpc('catalog', { action: 'rollback' })
+  assert.equal((await rpc('bootstrap')).works.length, 0)
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
   const p = await browser.newPage({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' })
   p.setDefaultTimeout(9000)

@@ -61,3 +61,9 @@
 !/docs/
 !/docs/library-zh.jpg
 !/docs/library-en.jpg
+!/docs/catalog/
+!/docs/catalog/README.md
+!/docs/catalog/README.en.md
+!/docs/catalog/books.csv
+!/docs/catalog/blank.omnicatalog
+!/docs/catalog/make_catalog.py

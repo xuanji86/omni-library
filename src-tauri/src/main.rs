@@ -223,6 +223,34 @@ mod integration {
     use serde_json::json;
 
     #[test]
+    fn portable_library_path() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().join("测试 书库");
+        let legacy = tmp.path().join("old");
+        let source = tmp.path().join("中文 版本.epub");
+        let bytes = include_bytes!("../../tests/fixtures/example.epub");
+        fs::write(&source, bytes)?;
+        let rt = Runtime::new(home.clone(), legacy.clone())?;
+        rt.request("bootstrap", json!({}))?;
+        let imported = rt.request("import",json!({
+            "path":source, "manual":true,"language":"中文","newTitle":"山河 手记","series":"CON","category":"随笔"
+        }))?;
+        assert_eq!(imported["status"], "imported");
+        let export = tmp.path().join("导出 目录.omnicatalog");
+        rt.request("catalog", json!({"action":"export","path":export}))?;
+        assert!(export.is_file());
+        drop(rt);
+        fs::remove_file(source)?;
+        let reopened = Runtime::new(home, legacy)?;
+        let data = reopened.request("bootstrap", json!({}))?;
+        let key = data["works"][0]["local"][0]["file"].as_str().unwrap();
+        assert_eq!(key, "_CON/山河 手记/山河 手记 [中文] v01.epub");
+        assert_eq!(fs::read(reopened.home.join("Books").join(key))?, bytes);
+        assert!(reopened.edition(key).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn empty_private_round_trip() -> Result<()> {
         let d = tempfile::tempdir()?;
         let h = d.path().join("home");

@@ -1,22 +1,12 @@
 import { remote } from './connection'
 import { translator } from './i18n'
 import { useState } from 'react'
-import { Database, FolderInput, ArchiveRestore, FileUp, Undo2 } from 'lucide-react'
+import { FolderInput, ArchiveRestore, FileUp, Undo2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { api, open, save, confirm, size, type PanelProps, type Result, type Local } from './api'
 import { Modal } from './ui'
 import { changeEdition } from './Detail'
 
-type Migration = Result & {
-  works: number
-  editions: number
-  extra: number
-  trash: number
-  overrides: number
-  shelf: number
-  bytes: number
-  covers: number
-}
 const catalogFilter = [{ name: '书目包', extensions: ['omnicatalog', 'stcatalog'] }]
 export function DataPanel({
   data,
@@ -31,8 +21,7 @@ export function DataPanel({
   const t = translator(data.settings.locale)
   const [busy, wait] = useState(false),
     [error, fail] = useState(''),
-    [result, setResult] = useState<Result>(),
-    [legacy, setLegacy] = useState<{ src: string; preview: Migration }>()
+    [result, setResult] = useState<Result>()
   const [file, choose] = useState(path || '')
   async function run(fn: () => Promise<void>) {
     if (busy) return
@@ -81,26 +70,6 @@ export function DataPanel({
       close()
     })
   }
-  function migrate() {
-    run(async () => {
-      if (jobs) throw Error('请先等待下载和入库完成')
-      if (!legacy) {
-        const src = await open({ directory: true, title: '选择原版的应用数据目录（含 Catalog、Books）' })
-        if (src) setLegacy({ src, preview: await api<Migration>('inspect_legacy', { path: src }) })
-        return
-      }
-      if (
-        !(await confirm('复制预览中的个人数据到 Omni Library？请确保原应用已退出。不会更改原件。', {
-          title: '迁入私人副本',
-        }))
-      )
-        return
-      const res = await api<Migration>('import_legacy', { path: legacy.src })
-      await refresh()
-      notify(res.message)
-      close()
-    })
-  }
   function restore(e: Local) {
     run(async () => {
       await changeEdition(e, 'restore')
@@ -108,7 +77,6 @@ export function DataPanel({
       notify('已恢复图书版本')
     })
   }
-  const info = legacy?.preview
   return (
     <Modal
       title={kind === 'trash' ? t('书库回收站') : kind === 'catalog' ? t('书目数据包') : t('数据库管理')}
@@ -232,30 +200,6 @@ export function DataPanel({
                 ))}
               </>
             )}
-          </section>
-        )}
-        {!remote && kind !== 'trash' && (
-          <section className="group">
-            <h3>{t('迁入 Star Trek Library 私人副本')}</h3>
-            <p>
-              {t(
-                '请先导入与原应用相同的 .stcatalog，并退出原应用。选择原版数据目录（通常是 ~/Library/Application Support/Star Trek Library），先预览，再复制。仅支持没有个人记录的目标库。',
-              )}
-            </p>
-            {info && (
-              <p>
-                {info.works} 部 · {info.editions} 个文件 · 新增作品 {info.extra} · 回收站 {info.trash} · 封面{' '}
-                {info.covers} · 编辑 {info.overrides} · 书架记录 {info.shelf} · {size(info.bytes)}
-              </p>
-            )}
-            <p>{t('不读取原版登录凭据，不迁入账号、下载任务或原文件路径。')}</p>
-            <div className="line">
-              <button disabled={jobs} onClick={migrate}>
-                <Database />
-                {info ? t('确认迁入…') : t('选择原版数据目录…')}
-              </button>
-              {info && <button onClick={() => setLegacy(undefined)}>{t('取消预览')}</button>}
-            </div>
           </section>
         )}
         {busy && <p aria-live="polite">{t('正在处理，请保持应用打开…')}</p>}

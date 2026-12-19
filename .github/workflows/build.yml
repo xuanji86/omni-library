@@ -78,6 +78,9 @@ jobs:
       - run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
         env:
           NO_STRIP: 'true'
+      - name: Verify Windows paths with a real temporary library
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked --target ${{ matrix.target }} -p omni-library --features custom-protocol portable_library_path
       - if: runner.os == 'macOS'
         working-directory: target/${{ matrix.target }}/release/bundle/macos
         run: |
@@ -143,6 +146,11 @@ jobs:
         with:
           path: artifacts
           pattern: "!*.dockerbuild"
+      - name: Bundle the offline catalog guide and fictional example
+        run: |
+          mkdir artifacts/catalog-kit
+          python3 docs/catalog/make_catalog.py docs/catalog/books.csv sample.omnicatalog
+          zip -j artifacts/catalog-kit/Omni-Library-Catalog-Kit.zip docs/catalog/README*.md docs/catalog/books.csv docs/catalog/make_catalog.py docs/catalog/blank.omnicatalog sample.omnicatalog
       - run: node scripts/package-release.mjs "$GITHUB_REF_NAME" artifacts packages
       - run: |
           cd packages

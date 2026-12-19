@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 const git = (...args) => execFileSync('git', args)
 const fixtures = {
+  'docs/catalog/blank.omnicatalog': 'e22d4652309375af305e61526bf50c726a33eeb552fe4210ffbaa8e7b4021572',
+  'docs/catalog/books.csv': 'fbfd723ce5de05f2bf79ec19bec78d5ff800e0620b881122596bc7e4e309297c',
   'docs/library-en.jpg': '627c0c6b578e263b9b5bf96dec5a93b1b54c995eb7b0180ddfca7ea80c9144ff',
   'docs/library-zh.jpg': 'd0975af292dc6e701d8063fc2130c2a7ced34126795284d01eb85c30bc4df118',
   'tests/fixtures/example.epub': '0a5cafc5d5504cea3db9d6b7e97d5a0ee182b84b123b391cf75465432a8c05af',
@@ -11,6 +13,7 @@ const fixtures = {
   'tests/fixtures/test.stcatalog': '962f3f64ae743839d17f91fa0dbbed92c22320a3112024e8d32218a693b22726',
 }
 const allowed = [
+  /^docs\/catalog\/(?:README(?:\.en)?\.md|make_catalog\.py)$/,
   /^(?:\.gitattributes|\.gitignore|\.dockerignore|\.prettierrc|README(?:\.en)?\.md|Cargo\.(?:toml|lock)|rust-toolchain\.toml|package(?:-lock)?\.json|tsconfig\.json|index\.html|Dockerfile|compose\.yaml)$/,
   /^\.github\/workflows\/build\.yml$/,
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
