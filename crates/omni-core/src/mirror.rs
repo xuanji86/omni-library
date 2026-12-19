@@ -243,12 +243,14 @@ struct State {
     signatures: HashMap<String, String>,
     health: Value,
     testing: HashSet<String>,
+    skipped: HashSet<String>,
 }
 impl State {
     fn entries(&self) -> &[Value] {
         self.config["sources"].as_array().unwrap()
     }
     fn install(&mut self, config: Value, revision: Option<String>) {
+        self.skipped.clear();
         self.config = config;
         self.signatures = self
             .entries()
@@ -300,6 +302,9 @@ impl State {
                 let mut m = json!({"id":id,"name":e["name"],"kind":kind,"url":e["url"],
                 "enabled":enabled(e),"testing":self.testing.contains(id),"coverage":count,
                 "paused":info["until"].as_u64().unwrap_or(0)>now()});
+                if self.skipped.contains(id) {
+                    m["skipped"] = json!(true);
+                }
                 for k in [
                     "signature",
                     "at",
@@ -363,6 +368,7 @@ impl Store {
             signatures: HashMap::new(),
             health,
             testing: HashSet::new(),
+            skipped: HashSet::new(),
         };
         state.reload(&root);
         Ok(Self {
@@ -473,23 +479,34 @@ impl Store {
         Ok(state.view())
     }
 
+    #[cfg(test)]
     pub fn sources(&self, requested: &str, md5: &str) -> Result<Vec<Value>> {
+        Ok(self.select(requested, md5)?.0)
+    }
+
+    // Selection and its explanation must use the same snapshot. A nonempty
+    // configuration can have zero routes for this file, or only paused ones.
+    pub fn select(&self, requested: &str, md5: &str) -> Result<(Vec<Value>, &'static str)> {
         check(hex(md5, 32))?;
         let mut state = self.state.lock().unwrap();
         state.reload(&self.root);
         let time = now();
         let mut routes = Vec::new();
+        let mut enabled_sources = false;
+        let mut cooling = false;
         for entry in state.entries() {
             let id = entry["id"].as_str().unwrap();
             if !enabled(entry) || requested != "auto" && requested != id {
                 continue;
             }
-            let info = state.status(id);
-            let until = info["until"].as_u64().unwrap_or(0);
-            if requested == "auto" && until > time {
-                continue;
-            }
+            enabled_sources = true;
             if let Some(r) = route(entry, md5, &state.signatures[id]) {
+                let info = state.status(id);
+                let until = info["until"].as_u64().unwrap_or(0);
+                if requested == "auto" && until > time {
+                    cooling = true;
+                    continue;
+                }
                 // After cooldown, sample the failing lane before ordinary healthy mirrors.
                 let rank = (
                     entry.get("files").is_none(),
@@ -502,7 +519,16 @@ impl Store {
             }
         }
         routes.sort_by_key(|r| r.0);
-        Ok(routes.into_iter().map(|(_, v)| v).collect())
+        let reason = if cooling {
+            "匹配该文件的来源均已暂停，请在管理下载源中查看恢复时间或手动选择镜像重试"
+        } else if enabled_sources {
+            "已启用的来源不覆盖此文件，请选择其他来源"
+        } else if requested != "auto" {
+            "所选来源已关闭或移除，请切换至自动或其他来源"
+        } else {
+            "未启用可用来源，请在下载设置中添加或启用来源"
+        };
+        Ok((routes.into_iter().map(|(_, v)| v).collect(), reason))
     }
 
     pub fn observe(&self, route: &Value, ok: bool, seconds: f64, size: u64, reason: &str) {
@@ -518,6 +544,7 @@ impl Store {
         {
             return;
         }
+        state.skipped.remove(id);
         let old = state.status(id);
         let fail = if ok {
             0
@@ -577,7 +604,17 @@ impl Store {
                     let start = Instant::now();
                     let result = me.sample(&e, md.as_deref(), &stamp);
                     let (ok, size, reason) = match result {
-                        Ok(n) => (true, n, String::new()),
+                        Ok(Some(n)) => (true, n, String::new()),
+                        Ok(None) => {
+                            // No transfer was attempted. Do not penalize a source
+                            // for a catalog lacking a suitable speed-test sample.
+                            let mut current = me.state.lock().unwrap();
+                            if current.signatures.get(id) == Some(&stamp) {
+                                current.skipped.insert(id.to_owned());
+                            }
+                            current.testing.remove(id);
+                            continue;
+                        }
                         Err(err) => (false, 0, err.to_string()),
                     };
                     me.observe(
@@ -597,7 +634,7 @@ impl Store {
         Ok(())
     }
 
-    fn sample(&self, entry: &Value, requested: Option<&str>, stamp: &str) -> Result<u64> {
+    fn sample(&self, entry: &Value, requested: Option<&str>, stamp: &str) -> Result<Option<u64>> {
         let db = ro(&self.home.join("catalog-local.sqlite"))?;
         let sample: Option<(String, u64)> = {
             let mut find=db.prepare("select md5, 大小 from files where md5=? and 大小 between 1 and 8388608 and coalesce(损坏,'')!='Y' and coalesce(下架,'') not in ('del','no')")?;
@@ -617,13 +654,16 @@ impl Store {
                 db.query_row("select md5,大小 from files where 大小 between 1 and 8388608 and 格式 in ('epub','pdf','txt') and coalesce(损坏,'')!='Y' and coalesce(下架,'') not in ('del','no') order by 大小,md5 limit 1",[],row).optional()?
             }
         };
-        let (md, size) = sample.ok_or("目录中没有适合测速的小文件")?;
+        let Some((md, size)) = sample else {
+            return Ok(None);
+        };
         check(hex(&md, 32))?;
-        let route = route(entry, &md, stamp).ok_or("该来源不提供选定的文件")?;
-        require(
-            route["size"].as_u64().unwrap_or(0) <= MAX_SAMPLE,
-            "样本压缩包过大，跳过测速",
-        )?;
+        let Some(route) = route(entry, &md, stamp) else {
+            return Ok(None);
+        };
+        if route["size"].as_u64().unwrap_or(0) > MAX_SAMPLE {
+            return Ok(None);
+        }
         drop(db);
         transfer::race(
             vec![route],
@@ -637,7 +677,7 @@ impl Store {
             Arc::new(|_| {}),
             None,
         )?;
-        Ok(size)
+        Ok(Some(size))
     }
 }
 
@@ -773,6 +813,34 @@ mod tests {
         assert_eq!(Store::new(temp.path())?.sources("auto", MD)?.len(), 2);
         assert!(check_url("HtTp://mirror.example.org/{md5}", true).is_err());
         assert!(check_url("HTTPS://user:pw@mirror.example.org/{md5}", true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn absent_sample_is_not_a_failed_transfer() -> Result<()> {
+        let dir = crate::test_home()?;
+        crate::packages::open(dir.path())?;
+        let store = Store::new(dir.path())?;
+        let empty = store.select("auto", MD)?;
+        assert!(empty.0.is_empty() && empty.1.starts_with("未启用"));
+        edit(
+            &store,
+            json!({"action":"import","config":{"schema":1,"sources":[
+                {"id":"limited","name":"Fixture","files":{MD:"https://books.example.org/book.epub"}}
+            ]}}),
+        )?;
+        edit(&store, json!({"action":"toggle","id":"limited"}))?;
+        let route = store.sources("auto", MD)?.pop().unwrap();
+        assert!(store
+            .sample(&route, None, route["_signature"].as_str().unwrap())?
+            .is_none());
+        for _ in 0..3 {
+            store.observe(&route, false, 0.01, 0, "timeout");
+        }
+        assert!(store.select("auto", MD)?.1.contains("暂停"));
+        assert!(store.select("auto", &"b".repeat(32))?.1.contains("不覆盖"));
+        assert!(store.select("missing", MD)?.1.contains("关闭"));
+        assert_eq!(store.sources("limited", MD)?.len(), 1);
         Ok(())
     }
 

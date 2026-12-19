@@ -52,7 +52,7 @@ The desktop app runs independently without Docker. Builds do not carry a distrib
 
 ### Desktop updates
 
-Starting with 0.3.2, the desktop app checks GitHub daily after opening a library. Offline startup does not depend on a successful check. Use Settings → Configuration to turn off automatic checks or check manually. This preference stays on the device.
+Starting with 0.3.3, the desktop app checks GitHub daily after opening a library. Offline startup does not depend on a successful check. Use Settings → Configuration to turn off automatic checks or check manually. This preference stays on the device.
 
 The update prompt waits until editing and downloads finish. Choose Download and install to fetch the package, verify its signature and signed version, install it and restart. Earlier releases need one manual upgrade. Administrators update Web and Docker deployments separately.
 
@@ -142,7 +142,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.2`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
+The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.3`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
 
 Only the tag release job uses signing secrets. Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in Actions Secrets and retain an offline backup. Clients embed the public key. Replacing it prevents previous clients from verifying future packages. Each release includes a `latest.json` manifest with per-platform URLs and signatures.
 

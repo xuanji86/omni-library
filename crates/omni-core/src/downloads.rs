@@ -168,7 +168,7 @@ impl Downloads {
             require(DOWNLOAD_FORMATS.contains(&ext.as_str()), "该版本不可下载")?;
             let name = filename(&title, &md5, &ext);
             let store = self.store.clone();
-            let sources = store.sources(requested, &md5)?;
+            let (sources, reason) = store.select(requested, &md5)?;
             let config = store.provider();
             self.provider.sync(&config)?;
             let fallback =
@@ -177,10 +177,7 @@ impl Downloads {
                 } else {
                     None
                 };
-            require(
-                !sources.is_empty() || fallback.is_some(),
-                "未启用可用来源，请在下载设置中添加或启用来源",
-            )?;
+            require(!sources.is_empty() || fallback.is_some(), reason)?;
             Box::new(move |stop, progress, timeout| {
                 if !sources.is_empty() {
                     let started = Instant::now();

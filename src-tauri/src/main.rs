@@ -198,44 +198,41 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Omni Library failed to start")
-        .run(|_app, _event| {
-            if let tauri::RunEvent::ExitRequested {
-                api, code: None, ..
-            } = &_event
-            {
-                if _app
-                    .state::<updates::Updates>()
-                    .installing
-                    .load(std::sync::atomic::Ordering::SeqCst)
-                {
-                    api.prevent_exit();
-                    return;
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                &event,
+                tauri::RunEvent::Reopen { .. } | tauri::RunEvent::Opened { .. }
+            ) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
                 }
             }
-            #[cfg(target_os = "macos")]
-            match _event {
-                tauri::RunEvent::Reopen { .. } | tauri::RunEvent::Opened { .. } => {
-                    if let Some(w) = _app.get_webview_window("main") {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
+                let installing = app
+                    .state::<updates::Updates>()
+                    .installing
+                    .load(std::sync::atomic::Ordering::SeqCst);
+                if installing {
+                    api.prevent_exit();
+                }
+                #[cfg(target_os = "macos")]
+                if !installing
+                    && app
+                        .state::<Runtime>()
+                        .busy
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    if let Some(w) = app.get_webview_window("main") {
+                        api.prevent_exit();
                         let _ = w.show();
-                        let _ = w.set_focus();
+                        let _ = w.emit("omni-quit", ());
                     }
                 }
-                tauri::RunEvent::ExitRequested {
-                    api, code: None, ..
-                } => {
-                    if let Some(w) = _app.get_webview_window("main") {
-                        if _app
-                            .state::<Runtime>()
-                            .busy
-                            .load(std::sync::atomic::Ordering::SeqCst)
-                        {
-                            api.prevent_exit();
-                            let _ = w.show();
-                            let _ = w.emit("omni-quit", ());
-                        }
-                    }
-                }
-                _ => {}
             }
         });
 }

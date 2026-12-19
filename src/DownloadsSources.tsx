@@ -23,6 +23,7 @@ type Mirror = {
   coverage: number
   url?: string
   paused: boolean
+  skipped?: boolean
   testing: boolean
   ok?: boolean
   at?: number
@@ -56,6 +57,8 @@ function testStatus(m: Mirror, t: ReturnType<typeof translator>) {
   if (!m.enabled) return t('已关闭')
   if (m.testing) return t('测速中…')
   if (m.paused && m.until) return t('暂停至') + ' ' + new Date(m.until * 1000).toLocaleTimeString()
+  if (m.skipped || ['目录中没有适合测速的小文件', '样本压缩包过大，跳过测速'].includes(m.reason || ''))
+    return t('无合适样本，已跳过测速')
   if (m.ok === false) return t(m.reason || '测速失败')
   if (m.bps && m.ms !== undefined) return size(m.bps) + '/s · ' + (m.ms / 1000).toFixed(1) + ' ' + t('秒')
   return t('未测速')

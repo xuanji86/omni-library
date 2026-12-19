@@ -1,4 +1,8 @@
 {
+  "无合适样本，已跳过测速": "No suitable sample. Speed test skipped.",
+  "匹配该文件的来源均已暂停，请在管理下载源中查看恢复时间或手动选择镜像重试": "Matching sources are temporarily paused. Check resume times in Sources or choose a mirror manually.",
+  "已启用的来源不覆盖此文件，请选择其他来源": "Enabled sources do not include this file. Select another source.",
+  "所选来源已关闭或移除，请切换至自动或其他来源": "The selected source is disabled or missing. Select Automatic or a different source.",
   "请选择备用版本": "Choose a fallback edition",
   "已过期或任务中断": "Expired or interrupted",
   "下载失败": "Download failed",
