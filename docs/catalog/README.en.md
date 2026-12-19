@@ -25,12 +25,12 @@ Drag EPUBs or PDFs into the library to read them. Use an `.omnicatalog` package 
 
 Keep `make_catalog.py` beside the original `blank.omnicatalog`. The offline tool needs Python 3.9 or later, with no additional packages. It does not require an account or running server.
 
-Edit a copy of `books.csv` in a spreadsheet or text editor. Save it as comma-separated UTF-8 CSV, keeping all eight columns and the header.
+Edit a copy of `books.csv` in a spreadsheet or text editor. Save it as comma-separated UTF-8 CSV, keeping the header and delimiters for empty cells. Old eight-column spreadsheets still work.
 
 ```csv
-id,title,author,series,language,year,category,cover
-101,山河手记,江雨,远行笔记,chi,2025,随笔,
-102,Islands at Dawn,Lin Vale,远行笔记,eng,2026,随笔,
+id,title,author,series,language,year,category,cover,md5,isbn
+101,山河手记,江雨,远行笔记,chi,2025,随笔,,,
+102,Islands at Dawn,Lin Vale,远行笔记,eng,2026,随笔,,,
 ```
 
 | Column | Value |
@@ -41,6 +41,8 @@ id,title,author,series,language,year,category,cover
 | `language` | Required. Use `eng` for English, `chi` for Chinese, `both` for bilingual, `jpn` for Japanese, `fre` for French, `ger` for German or `spa` for Spanish |
 | `year`, `category` | Four-digit year or blank. Category defaults to 小说 (novel) |
 | `cover` | Optional. Put an image beside the CSV and enter its ID-based filename, such as `101.jpg`, `101.png` or `101.webp`. Limit each image to 20 MiB |
+| `md5` | Optional. Enter one EPUB or PDF file’s 32-digit hexadecimal MD5. Each hash must be unique. This is an identifier, not a download link |
+| `isbn` | Optional. ISBN-10 or ISBN-13 for this edition. Spaces and hyphens are accepted. The script validates the check digit and converts to ISBN-13. Format as text to preserve leading zeroes |
 
 Open a terminal in the extracted folder. Substitute your actual CSV filename and quote paths containing spaces.
 
@@ -60,7 +62,24 @@ Import `library.omnicatalog` using the steps above. Verify the count, series and
 
 The tool reads only the CSV, the supplied empty template and the covers named in the CSV. Keep the source files for future edits. Review metadata, including embedded image metadata, and check distribution rights before sharing the resulting package.
 
-## 3 · Export an existing public catalog
+## 3 · Look up a file or edition
+
+Both example identifiers are blank. ISBN identifies an edition. MD5 identifies the exact bytes of a file and changes if the file is modified. Leave uncertain identifiers blank. Identifiers in a shared catalog are visible to recipients.
+
+1. Compute the file hash with `md5 -q "book.epub"` on macOS, `md5sum "book.epub"` on Linux, or `(Get-FileHash "book.epub" -Algorithm MD5).Hash` in Windows PowerShell. Copy just the 32 hex characters.
+2. Add either or both identifiers to the CSV and rebuild the catalog. A hash alone does not create a downloadable edition. New imports record the hash. Existing books are not rescanned automatically.
+3. In the metadata editor, MD5 is a lookup-only input. Clear all online sources to search this library. Built-in services can query the ISBN or book details after confirmation. Review candidates before saving. Conflicting identifiers prevent automatic batch fill.
+4. For external MD5 lookups, set a trusted endpoint in Settings → Configuration → MD5 metadata service. Leave it blank to disable. Select MD5 in the editor and confirm the destination. In server mode the server makes the request and the setting is shared. Preference exports and imports exclude this URL.
+
+**Service contract**　Replace `https://metadata.example.org/books/{md5}` with your public HTTPS endpoint on port 443. Include exactly one `{md5}` placeholder. Do not include credentials. The client sends GET requests without following redirects and expects a JSON object containing a title or a valid ISBN.
+
+```json
+{"title":"Islands at Dawn","author":"Lin Vale","year":2026,"pages":208}
+```
+
+Optional keys include `md5`, `isbn`, `pub`, `date`, `summary` and `cover`. A response wrapped in `{"items":[...]}` must have a single match. Arrays of author or publisher names (`authors`, `publishers`) and `page_count` are recognized. An echoed MD5 must match the request. Cover URLs are limited to supported hosts. Selected built-in providers can use a resolved ISBN but do not receive the MD5.
+
+## 4 · Export an existing public catalog
 
 Choose **Manage Books → Catalog → Export catalog**. Save to a new filename. A browser downloads the package to your device.
 

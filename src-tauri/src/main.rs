@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod remote;
+mod updates;
 use omni_core::{storage, Result, Runtime};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -139,6 +140,8 @@ fn quit(app: tauri::AppHandle) {
 fn main() {
     tauri::Builder::default()
         .manage(remote::Remote::default())
+        .manage(updates::Updates::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
@@ -185,11 +188,30 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            library, thumbnail, local_file, quit, server
+            library,
+            thumbnail,
+            local_file,
+            quit,
+            server,
+            updates::check_update,
+            updates::install_update
         ])
         .build(tauri::generate_context!())
         .expect("Omni Library failed to start")
         .run(|_app, _event| {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = &_event
+            {
+                if _app
+                    .state::<updates::Updates>()
+                    .installing
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                    return;
+                }
+            }
             #[cfg(target_os = "macos")]
             match _event {
                 tauri::RunEvent::Reopen { .. } | tauri::RunEvent::Opened { .. } => {

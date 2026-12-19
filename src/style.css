@@ -456,3 +456,7 @@ button.primary:hover:not(:disabled) {
   margin-top: 10px;
   font-weight: 600;
 }
+.meta > div > span:last-child {
+  overflow-wrap: anywhere;
+  user-select: text;
+}

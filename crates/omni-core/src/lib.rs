@@ -86,6 +86,8 @@ fn open_db(home: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA trusted_schema=OFF;
         CREATE TABLE IF NOT EXISTS shelf (kind TEXT, item TEXT, value TEXT, PRIMARY KEY(kind,item));
         CREATE TABLE IF NOT EXISTS ready (token TEXT PRIMARY KEY, filename TEXT, size INTEGER, source TEXT, expires REAL, seconds REAL);
+        CREATE TABLE IF NOT EXISTS file_md5 (sha TEXT PRIMARY KEY, md5 TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS file_md5_lookup ON file_md5(md5);
         CREATE TABLE IF NOT EXISTS ready_hash (token TEXT PRIMARY KEY, sha256 TEXT NOT NULL);")?;
     Ok(db)
 }
@@ -151,7 +153,14 @@ impl Runtime {
             "expand" => return storage::expand(&args["paths"]),
             "lookup" => {
                 let _lookup = self.lookup.lock().map_err(|_| "查询服务状态异常")?;
-                return lookup::lookup(&args);
+                if args.get("md5").is_none_or(|v| v == "") {
+                    return lookup::lookup(&args);
+                }
+                let (local, endpoint) = {
+                    let _writer = self.library.lock().map_err(|_| "服务状态异常")?;
+                    lookup::md5_context(root, &args)?
+                };
+                return lookup::with_md5(args, local, endpoint.as_ref(), lookup::fetch_md5);
             }
             "art" => {
                 let data = if let Some(path) = args["path"].as_str() {

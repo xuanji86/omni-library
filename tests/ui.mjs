@@ -36,7 +36,18 @@ await p.route('**/*', (r) => {
   return r.continue()
 })
 let picked
-await driver.attach(p, errors, () => picked)
+let checks = 0
+const installs = []
+await driver.attach(p, errors, () => picked, undefined, {
+  check() {
+    checks++
+    return '1.2.3'
+  },
+  install(version) {
+    installs.push(version)
+    throw Error('更新包下载或签名验证失败')
+  },
+})
 const btn = (name) => p.getByRole('button', { name, exact: typeof name === 'string' })
 const click = (name) => btn(name).click()
 const snap = (name) => p.screenshot({ path: path.join(out, name + '.png') })
@@ -47,6 +58,27 @@ try {
   assert(s.empty)
   await p.goto(origin)
   await p.getByText('书库为空').waitFor()
+  await btn('稍后提醒').waitFor()
+  assert.equal(checks, 1)
+  assert.deepEqual(installs, [])
+  await snap('update-confirm')
+  await click('稍后提醒')
+  await hidden()
+  await p.reload()
+  await p.getByText('书库为空').waitFor()
+  assert.equal(checks, 1)
+  assert.deepEqual(installs, [])
+  await click('书库设置')
+  await click('配置')
+  await click('检查更新')
+  await click('查看更新 · v1.2.3')
+  assert.equal(checks, 2)
+  assert.deepEqual(installs, [])
+  await click('下载并安装')
+  await p.getByRole('alert').filter({ hasText: '更新包下载或签名验证失败' }).waitFor()
+  assert.deepEqual(installs, ['1.2.3'])
+  await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await hidden()
   await snap('empty')
   await click('手动导入…')
   await p.getByLabel('书名', { exact: true }).fill('田野日记')

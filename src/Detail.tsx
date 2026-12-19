@@ -151,6 +151,7 @@ export function Inspector({
     ['出版社', m.pub],
     ['版本日期', m.date],
     ['ISBN', m.isbn],
+    ['MD5', m.md5],
     ['页数', m.pages],
     ['装帧', c === w.lang && detail?.meta?.装帧],
     ['封面画师', c === w.lang && detail?.meta?.封面画师],

@@ -50,12 +50,18 @@ Download an installer directly below or open the [latest release](https://github
 
 The desktop app runs independently without Docker. Builds do not carry a distribution certificate or Apple notarization.
 
+### Desktop updates
+
+Starting with 0.3.2, the desktop app checks GitHub daily after opening a library. Offline startup does not depend on a successful check. Use Settings → Configuration to turn off automatic checks or check manually. This preference stays on the device.
+
+The update prompt waits until editing and downloads finish. Choose Download and install to fetch the package, verify its signature and signed version, install it and restart. Earlier releases need one manual upgrade. Administrators update Web and Docker deployments separately.
+
 ### Create and import catalogs
 
 [Read the guide](docs/catalog/README.en.md) · [Download the kit and sample](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Catalog-Kit.zip)
 
 - **Try the sample**　Extract the kit and open `sample.omnicatalog` from Manage Books → Catalog → Choose catalog. This switches the public catalog. Choose Revert catalog to undo.
-- **Create your own**　Fill in `books.csv` and use the offline script. Covers are optional. Books, sources and personal records are excluded.
+- **Create your own**　Fill in `books.csv` and use the offline script. Covers, `md5` and `isbn` are optional. Books, sources and personal records are excluded.
 - **Share a catalog**　Choose Export catalog. Locally created entries are not included.
 
 ### Choose a library
@@ -136,7 +142,9 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.1`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
+The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.2`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
+
+Only the tag release job uses signing secrets. Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in Actions Secrets and retain an offline backup. Clients embed the public key. Replacing it prevents previous clients from verifying future packages. Each release includes a `latest.json` manifest with per-platform URLs and signatures.
 
 Before committing, run `node scripts/check-release.mjs` and review `git diff --cached`. Use only synthetic fixtures and verified demo screenshots. Never commit personal catalogs, records, source lists, tokens or screenshots of real libraries.
 

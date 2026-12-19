@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const git = (...args) => execFileSync('git', args)
 const fixtures = {
   'docs/catalog/blank.omnicatalog': 'e22d4652309375af305e61526bf50c726a33eeb552fe4210ffbaa8e7b4021572',
-  'docs/catalog/books.csv': 'fbfd723ce5de05f2bf79ec19bec78d5ff800e0620b881122596bc7e4e309297c',
+  'docs/catalog/books.csv': '13dfbcad34f4506fa139b81198a74b31f74c72b8baae837bc174fa1b89df969e',
   'docs/library-en.jpg': '627c0c6b578e263b9b5bf96dec5a93b1b54c995eb7b0180ddfca7ea80c9144ff',
   'docs/library-zh.jpg': 'd0975af292dc6e701d8063fc2130c2a7ced34126795284d01eb85c30bc4df118',
   'tests/fixtures/example.epub': '0a5cafc5d5504cea3db9d6b7e97d5a0ee182b84b123b391cf75465432a8c05af',
@@ -19,7 +19,7 @@ const allowed = [
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
   /^src-tauri\/(?:src\/\w+\.rs|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
   /^crates\/omni-(?:core|server)\/(?:Cargo\.toml|examples\/backend_driver\.rs|src\/(?:\w+\/)*\w+\.rs)$/,
-  /^scripts\/(?:(?:check|build)\.sh|(?:check|package)-release\.mjs)$/,
+  /^scripts\/(?:(?:check|build)\.sh|(?:(?:check|package)-release|sign-updates)\.mjs)$/,
   /^tests\/(?:(?:ui|web|desktop)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
 ]
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)

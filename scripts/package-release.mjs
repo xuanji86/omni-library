@@ -27,6 +27,7 @@ for (const [cpu, rust] of [
   const target = rust + '-apple-darwin'
   files[`macOS-${cpu}.dmg`] =
     `desktop-${target}/dmg/Omni Library_${version}_${cpu === 'arm64' ? 'aarch64' : 'x64'}.dmg`
+  files[`macOS-${cpu}.app.tar.gz`] = `desktop-${target}/macos/Omni-Library-${target}.app.tar.gz`
   files[`macOS-${cpu}.zip`] = `desktop-${target}/macos/Omni-Library-${target}.zip`
 }
 

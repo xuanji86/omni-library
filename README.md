@@ -50,12 +50,18 @@
 
 桌面版可以独立运行，无需安装 Docker。构建产物尚未使用发行证书签名或通过 Apple 公证。
 
+### 桌面自动更新
+
+从 0.3.2 起，桌面版打开书库后默认每天向 GitHub 检查一次新版本。检查失败不影响离线使用。你可以在「书库设置 → 配置」中关闭自动检查或手动检查。设置仅保存在当前设备。
+
+发现更新时，应用会等编辑窗口关闭和下载任务结束再提示。点击「下载并安装」后，客户端会检查更新包签名及签名中的版本号，通过后安装并重启。此前版本需先手动升级一次。Web 和 Docker 服务由管理员单独更新。
+
 ### 制作与导入书目包
 
 [查看完整指南](docs/catalog/README.md) · [下载制作工具包和示例](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Catalog-Kit.zip)
 
 - **试用示例**　解压工具包，在「书目管理 → 书目数据包 → 选择书目包」中打开 `sample.omnicatalog`。这会切换当前公共目录，可用「恢复上一版」回退。
-- **自己制作**　填写 `books.csv`，按指南运行离线脚本，可附带封面。生成的包不包含正文、来源或个人记录。
+- **自己制作**　填写 `books.csv`，按指南运行离线脚本，可附带封面。可选填 `md5` 和 `isbn` 辅助匹配。生成的包不包含正文、来源或个人记录。
 - **分享已有目录**　使用「导出公共书目」。手动新增的本机作品不会自动加入公共包。
 
 ### 选择书库
@@ -136,7 +142,9 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会构建多架构镜像并推送到私有 GHCR。推送与应用版本一致的标签（如 `v0.3.1`）后，全部检查和构建通过才会自动发布安装包、Web 归档和 SHA-256 校验清单。
+[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会构建多架构镜像并推送到私有 GHCR。推送与应用版本一致的标签（如 `v0.3.2`）后，全部检查和构建通过才会自动发布安装包、Web 归档和 SHA-256 校验清单。
+
+发布签名只在版本标签的发布任务中使用。维护者应在 Actions Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，妥善离线备份原密钥。客户端只包含公钥。更换公钥会导致旧客户端无法验证新版本。每次发布附带 `latest.json`，其中包含各平台的安装包地址和签名。
 
 提交前执行 `node scripts/check-release.mjs`，再审阅 `git diff --cached`。只允许虚构测试数据和已经核验的演示截图。不要提交私人书目、个人记录、来源清单、令牌或真实书库截图。
 

@@ -52,9 +52,9 @@ fn stage(dir: &Path, plan: &Value) -> Result<PathBuf> {
     fs::write(&path, serde_json::to_vec_pretty(plan)?)?;
     Ok(path)
 }
-fn known_id(home: &Path, md: &str) -> Result<Option<i64>> {
+pub(crate) fn known_id(home: &Path, md: &str) -> Result<Option<i64>> {
     Ok(ro(&home.join("catalog-local.sqlite"))?
-        .query_row("select work_id from files where md5=?1", [md], |r| r.get(0))
+        .query_row("select work_id from files where md5=?1 UNION SELECT work_id FROM work_md5 WHERE md5=?1", [md], |r| r.get(0))
         .optional()?)
 }
 
@@ -476,6 +476,12 @@ fn import_file(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result
     } else {
         rows(&mut plan, "editions")?.push(item.clone());
     }
+    // Keep the private export and recovery journal byte-compatible. A cached
+    // hash only becomes visible when its SHA-256 has a live edition.
+    crate::open_db(home)?.execute(
+        "INSERT OR REPLACE INTO file_md5(sha,md5) VALUES(?1,?2)",
+        [&raw, &md],
+    )?;
     commit(home, &file, &plan, &item, old.as_ref(), creating, expected)?;
     if let Some(body) = content {
         store::remember(&books, &HashMap::from([(raw, body)]))?;

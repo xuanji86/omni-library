@@ -16,6 +16,13 @@ fn attach(home: &Path, works: &mut Map, languages: &Value) -> Result<Vec<Value>>
         return Ok(trash);
     }
     let c = db(&path)?;
+    let cache = open_db(home)?;
+    let hashes = cache
+        .prepare("SELECT sha,md5 FROM file_md5")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
     let mut q = c.prepare("SELECT data FROM editions ORDER BY position")?;
     for raw in q.query_map([], |r| r.get::<_, String>(0))? {
         let mut e: Value = serde_json::from_str(&raw?)?;
@@ -34,6 +41,9 @@ fn attach(home: &Path, works: &mut Map, languages: &Value) -> Result<Vec<Value>>
         if !e["trashID"].is_null() {
             trash.push(e);
             continue;
+        }
+        if let Some(hash) = hashes.get(e["sha256"].as_str().unwrap_or_default()) {
+            e["md5"] = json!(hash);
         }
         let w = works
             .get_mut(&e["id"].as_i64().ok_or("缺少作品编号")?)
@@ -109,7 +119,7 @@ pub fn snapshot(home: &Path, mut state: Value, settings: Value) -> Result<Value>
         preferred.insert(x.as_str().unwrap_or(""));
     }
     let c = db(&home.join("catalog-local.sqlite"))?;
-    let mut q=c.prepare("SELECT w.work_id,w.书名,w.类别,w.语言,s.名称,s.类型,s.排序,w.编号,w.子系列,w.作者,w.年份,w.规范书目,w.文件数,w.格式,m.封面,m.出版社,m.页数,w.isbn FROM works w JOIN series s USING(series_id) LEFT JOIN metadata m USING(work_id) ORDER BY w.work_id")?;
+    let mut q=c.prepare("SELECT w.work_id,w.书名,w.类别,w.语言,s.名称,s.类型,s.排序,w.编号,w.子系列,w.作者,w.年份,w.规范书目,w.文件数,w.格式,m.封面,m.出版社,m.页数,w.isbn,h.md5 FROM works w JOIN series s USING(series_id) LEFT JOIN metadata m USING(work_id) LEFT JOIN work_md5 h USING(work_id) ORDER BY w.work_id")?;
     let mut rows = q.query([])?;
     let mut works = Map::new();
     let mut order = vec![];
@@ -121,6 +131,9 @@ pub fn snapshot(home: &Path, mut state: Value, settings: Value) -> Result<Value>
         let series: String = r.get(4)?;
         ranks.insert(series.clone(), (t(5)?, i(6)?));
         let mut w = json!({"id":id,"title":t(1)?,"cat":t(2)?,"lang":t(3)?,"series":series,"stype":t(5)?,"sord":i(6)?,"no":i(7)?,"sub":t(8)?,"author":t(9)?,"year":i(10)?,"canon":t(11)?.as_deref()==Some("Y"),"nfiles":i(12)?,"fmts":t(13)?,"pub":t(15)?,"pages":i(16)?,"isbn":t(17)?,"local":[],"edits":{},"languageEdits":{},"lockedFields":[],"languageLocks":{},"aliases":[],"legacy":[],"withdrawnChoices":[],"variants":{}});
+        if let Some(md5) = t(18)? {
+            w["md5"] = json!(md5);
+        }
         if let Some(f) = t(14)?.filter(|s| !s.is_empty()) {
             w["cover"] = json!(format!("{base}/{f}"))
         }
@@ -231,7 +244,10 @@ pub fn snapshot(home: &Path, mut state: Value, settings: Value) -> Result<Value>
         let mut codes = vec![primary.clone()];
         for e in w["local"].as_array().unwrap() {
             codes.push(e["code"].as_str().unwrap().to_owned());
-            terms.push(e["title"].as_str().unwrap_or_default().to_string())
+            terms.push(e["title"].as_str().unwrap_or_default().to_string());
+            if let Some(hash) = e["md5"].as_str().or_else(|| e["sourceMD5"].as_str()) {
+                terms.push(hash.to_string());
+            }
         }
         for k in ["variants", "languageEdits"] {
             for (code, v) in w[k].as_object().unwrap() {
@@ -264,7 +280,7 @@ pub fn snapshot(home: &Path, mut state: Value, settings: Value) -> Result<Value>
         } else {
             w["title"].clone()
         };
-        for k in ["author", "title", "series", "pub", "sub", "isbn"] {
+        for k in ["author", "title", "series", "pub", "sub", "isbn", "md5"] {
             if let Some(v) = w[k].as_str() {
                 terms.push(v.to_owned())
             }
@@ -349,9 +365,12 @@ pub fn detail(home: &Path, id: i64) -> Result<Value> {
     use rusqlite::OptionalExtension;
     let conn = db(&home.join("catalog-local.sqlite"))?;
     let mut work = conn
-        .query_row("SELECT * FROM v_works WHERE work_id=?1", [id], record)
+        .query_row("SELECT v_works.*,work_md5.md5 FROM v_works LEFT JOIN work_md5 USING(work_id) WHERE work_id=?1", [id], record)
         .optional()?
         .ok_or("作品不存在")?;
+    if work["md5"].is_null() {
+        work.as_object_mut().unwrap().remove("md5");
+    }
     if let Some(mut meta)=conn.query_row("SELECT isbn13,出版社,出版日期,页数,装帧,封面画师,简介,封面,来源 FROM metadata WHERE work_id=?1",[id],record).optional()? {
         if let Some(file)=meta["封面"].as_str().filter(|s|!s.is_empty()){
             meta["封面"]=json!(format!("/covers/{}",file.rsplit('/').next().unwrap_or_default()));

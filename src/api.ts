@@ -15,6 +15,7 @@ export interface Local {
   trashID?: string
   deletedAt?: number
   sourceMD5?: string
+  md5?: string
   cover?: string
 }
 export interface Variant {
@@ -26,6 +27,7 @@ export interface Variant {
 }
 export interface Work {
   publisherPreferred?: boolean
+  md5?: string
   id: number
   title: string
   displayTitle: string
@@ -66,6 +68,7 @@ export interface Edition {
   收录时间?: string
 }
 export interface Detail {
+  md5?: string
   files: Edition[]
   meta?: {
     isbn13?: string
@@ -87,6 +90,7 @@ export interface Shelf {
 export interface Settings {
   seriesOrder: string[]
   external: string
+  md5Lookup: string
   order: string
   theme: 'dark' | 'light' | 'system'
   card: number
@@ -167,6 +171,16 @@ export function fields(w: Work, d: Detail, code: string): Fields {
   const primary = code === w.lang,
     m = primary ? d.meta : undefined,
     v = w.variants[code]
+  const primaryFile = w.local.find((e) => e.code === code)
+  const matchingFiles = d.files.filter(
+    (f) => (Object.keys(w.variants).find((k) => w.variants[k].hashes?.includes(f.md5)) || w.lang) === code,
+  )
+  // An ambiguous edition needs an explicit choice; don't send every file hash.
+  const hash =
+    primaryFile?.md5 ||
+    primaryFile?.sourceMD5 ||
+    (primary ? d.md5 || w.md5 : '') ||
+    (matchingFiles.length === 1 ? matchingFiles[0].md5 : '')
   return {
     title: primary ? w.title : v?.title || w.local.find((l) => l.code === code)?.title || w.title,
     author: w.author || '',
@@ -184,5 +198,6 @@ export function fields(w: Work, d: Detail, code: string): Fields {
     summary: m?.简介 || '',
     ...(v?.fields || {}),
     ...(primary ? w.edits : w.languageEdits[code] || {}),
+    md5: hash,
   }
 }

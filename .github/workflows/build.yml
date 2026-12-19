@@ -86,6 +86,7 @@ jobs:
         run: |
           codesign --force --deep --sign - 'Omni Library.app'
           codesign --verify --deep --strict 'Omni Library.app'
+          COPYFILE_DISABLE=1 tar -czf 'Omni-Library-${{ matrix.target }}.app.tar.gz' 'Omni Library.app'
           ditto -c -k --keepParent 'Omni Library.app' 'Omni-Library-${{ matrix.target }}.zip'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -99,6 +100,7 @@ jobs:
             target/${{ matrix.target }}/release/bundle/*/*.exe
             target/${{ matrix.target }}/release/bundle/*/*.dmg
             target/${{ matrix.target }}/release/bundle/macos/*.zip
+            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
 
   image:
     needs: tests
@@ -142,6 +144,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
@@ -152,6 +157,11 @@ jobs:
           python3 docs/catalog/make_catalog.py docs/catalog/books.csv sample.omnicatalog
           zip -j artifacts/catalog-kit/Omni-Library-Catalog-Kit.zip docs/catalog/README*.md docs/catalog/books.csv docs/catalog/make_catalog.py docs/catalog/blank.omnicatalog sample.omnicatalog
       - run: node scripts/package-release.mjs "$GITHUB_REF_NAME" artifacts packages
+      - name: Sign desktop updates and build latest.json
+        run: node scripts/sign-updates.mjs "$GITHUB_REF_NAME" packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - run: |
           cd packages
           sha256sum -c SHA256SUMS

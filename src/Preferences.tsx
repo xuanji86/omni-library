@@ -1,4 +1,5 @@
-import { remote } from './connection'
+import { UpdateSettings, type useUpdates } from './Updates'
+import { desktop, remote } from './connection'
 import { translator } from './i18n'
 import { useMemo, useState } from 'react'
 import {
@@ -37,8 +38,13 @@ export function Preferences({
   close,
   refresh,
   notify,
+  updates,
   initialPage = '首页',
-}: PanelProps & { panel: (name: string) => void; initialPage?: '首页' | 'Z-Library' }) {
+}: PanelProps & {
+  updates: ReturnType<typeof useUpdates>
+  panel: (name: string) => void
+  initialPage?: '首页' | 'Z-Library'
+}) {
   const t = translator(data.settings.locale)
   const [page, select] = useState<string>(initialPage)
   const [provider, setProvider] = useState({ busy: false, dirty: false })
@@ -297,6 +303,14 @@ export function Preferences({
           )}
           {page === '配置' && (
             <>
+              {desktop && (
+                <UpdateSettings
+                  updates={updates}
+                  dirty={!!changed.length}
+                  close={close}
+                  locale={data.settings.locale}
+                />
+              )}
               <section>
                 <button onClick={() => jump('catalog')}>
                   <FolderOpen />
@@ -313,6 +327,24 @@ export function Preferences({
                   <span>{t('当前书目版本')}</span>
                   <code>{data.active?.slice(0, 12) || t('空书库')}</code>
                 </div>
+              </section>
+              <h3>{t('MD5 元数据服务')}</h3>
+              <section>
+                <label>
+                  <span>{t('查询地址')}</span>
+                  <input
+                    aria-label={t('MD5 查询地址')}
+                    style={{ width: '72%' }}
+                    value={draft.md5Lookup || ''}
+                    onChange={(e) => patch({ md5Lookup: e.target.value.trim() })}
+                    placeholder="https://metadata.example.org/books/{md5}"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <p>
+                  {t('可选。填写含 {md5} 的 HTTPS 地址，留空关闭。请勿填写密钥。刮削时还需勾选 MD5 并确认。')}
+                </p>
               </section>
               <h3>{t('偏好设置')}</h3>
               <section>

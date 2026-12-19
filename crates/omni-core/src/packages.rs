@@ -37,6 +37,8 @@ CREATE TABLE works (work_id INTEGER PRIMARY KEY, 类别 TEXT, 语言 TEXT, serie
     文件数 INTEGER, 格式 TEXT, 规范书目 TEXT, 匹配方式 TEXT);
 CREATE TABLE files (file_id INTEGER PRIMARY KEY, work_id INTEGER REFERENCES works, 格式 TEXT, 大小 INTEGER,
     md5 TEXT UNIQUE, libgen_e_id INTEGER, libgen_f_id INTEGER, 收录时间 TEXT, 损坏 TEXT, 下架 TEXT);
+CREATE TABLE work_md5 (work_id INTEGER PRIMARY KEY REFERENCES works, md5 TEXT NOT NULL UNIQUE
+    CHECK (length(md5)=32 AND md5 NOT GLOB '*[^0-9a-f]*'));
 CREATE INDEX ix_f_work ON files(work_id);
 CREATE INDEX ix_w_series ON works(series_id);
 CREATE TABLE book_links (kind TEXT, old_id INTEGER, work_id INTEGER REFERENCES works, PRIMARY KEY(kind,old_id,work_id));
@@ -214,13 +216,19 @@ fn build(path: &Path, source: &Path, extra: &[Value]) -> Result<()> {
         "book_links",
         "reviewed_local",
         "lookup_sources",
+        "work_md5",
     ] {
         let found: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM source.sqlite_master WHERE name=? AND type='table')",
             [table],
             |r| r.get(0),
         )?;
-        if !found && matches!(table, "book_links" | "reviewed_local" | "lookup_sources") {
+        if !found
+            && matches!(
+                table,
+                "book_links" | "reviewed_local" | "lookup_sources" | "work_md5"
+            )
+        {
             continue;
         }
         require(found, INVALID)?;
@@ -234,6 +242,8 @@ fn build(path: &Path, source: &Path, extra: &[Value]) -> Result<()> {
             [],
         )?;
     }
+    // A lookup-only hash must never identify a different downloadable work.
+    require(!tx.query_row("SELECT EXISTS(SELECT 1 FROM work_md5 h JOIN files f USING(md5) WHERE f.work_id!=h.work_id)", [], |row| row.get::<_,bool>(0))?, INVALID)?;
     for work in extra {
         let series = work["series"].as_str().ok_or(INVALID)?;
         tx.execute(
@@ -275,7 +285,7 @@ fn project(
     let stamp = home.join("catalog-local.sha256");
     check_link(&dest)?;
     check_link(&stamp)?;
-    let key = crate::legacy_digest(json!([3, version, extra]));
+    let key = crate::legacy_digest(json!([4, version, extra]));
     if reuse
         && dest.is_file()
         && fs::metadata(&stamp).is_ok_and(|m| m.len() == 128)

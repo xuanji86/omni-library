@@ -1,4 +1,5 @@
 import { desktop, remote, initialize, disconnect, picked, forgetFiles } from './connection'
+import { useUpdates, UpdatePrompt } from './Updates'
 import { ConnectionPanel } from './ConnectionPanel'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
@@ -237,6 +238,7 @@ function App() {
     else if (hits.length) options(hits)
     else say('当前书库中没有这部作品')
   }, [data, url, panel, editor])
+  const updates = useUpdates(!!data)
   const busy = !!active || !!editor || ['database', 'catalog'].includes(panel)
   useEffect(() => {
     if (!desktop) return
@@ -247,6 +249,10 @@ function App() {
         await invoke('quit')
     })
     const event = win.onCloseRequested(async (e) => {
+      if (updates.installing) {
+        e.preventDefault()
+        return
+      }
       if (navigator.platform.includes('Mac')) {
         e.preventDefault()
         await win.hide()
@@ -266,7 +272,7 @@ function App() {
       event.then((un) => un())
       quit.then((un) => un())
     }
-  }, [busy])
+  }, [busy, updates.installing])
   useEffect(() => {
     if (!panel && !editor) forgetFiles()
   }, [panel, editor])
@@ -333,6 +339,13 @@ function App() {
           />
         )}
       </Browser>
+      {updates.prompt && !busy && !panel && !choices.length && !request && (
+        <UpdatePrompt
+          updates={updates}
+          locale={data.settings.locale}
+          flush={() => Promise.all([markQueue.current, saveQueue.current])}
+        />
+      )}
       {panel === 'connection' && (
         <Modal title="书库连接" close={close}>
           <ConnectionPanel locale={s?.locale} blocked={!!active} />
@@ -343,7 +356,12 @@ function App() {
         <DataPanel {...props} path={path} kind={panel} active={active} panel={panelFor} />
       )}
       {(panel === 'settings' || panel === 'zlibrary') && (
-        <Preferences {...props} panel={panelFor} initialPage={panel === 'zlibrary' ? 'Z-Library' : '首页'} />
+        <Preferences
+          {...props}
+          updates={updates}
+          panel={panelFor}
+          initialPage={panel === 'zlibrary' ? 'Z-Library' : '首页'}
+        />
       )}
       <Downloads
         key={generation}

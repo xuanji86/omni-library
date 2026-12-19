@@ -212,3 +212,98 @@ fn provider_boundaries_and_opt_out() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn isbn_only_returns_manual_candidates() {
+    let input = json!({"isbn":"0-306-40615-2"});
+    let q = Query::new(&input);
+    let rows = providers::records("Google Books", &q, |url, params| {
+        assert_eq!(url, "https://www.googleapis.com/books/v1/volumes");
+        assert!(params.contains(&("q", "isbn:9780306406157")));
+        Ok(serde_json::to_vec(&json!({"items":[{"volumeInfo":{
+            "title":"Example Edition","industryIdentifiers":[{"identifier":"9780306406157"}]
+        }}]}))?)
+    });
+    let result = candidates(&q, vec![("Google Books", rows)]);
+    assert_eq!(
+        result["candidates"][0]["fields"]["title"],
+        "Example Edition"
+    );
+    assert_eq!(result["candidates"][0]["strong"], false);
+}
+
+#[test]
+fn custom_md5_is_explicit_scoped_and_review_only() -> Result<()> {
+    let tmp = crate::test_home()?;
+    let home = tmp.path();
+    crate::packages::open(home)?;
+    let hash = "0123456789abcdef0123456789abcdef";
+    let template = "https://metadata.example.org/v1/book?hash={md5}";
+    let args = json!({"md5":hash.to_uppercase(),"md5Lookup":template,"sources":["MD5"]});
+    assert!(md5_context(home, &args).is_err());
+    for invalid in [
+        "http://example.org/{md5}",
+        "https://127.0.0.1/{md5}",
+        "https://metadata.example.org:1234/{md5}",
+        "https://user:secret@example.org/{md5}",
+        "https://example.org/",
+    ] {
+        assert!(
+            crate::storage::preferences(home, "settings", json!({"md5Lookup":invalid})).is_err()
+        );
+    }
+    crate::storage::preferences(home, "settings", json!({"md5Lookup":template}))?;
+    let (_, endpoint) = md5_context(home, &args)?;
+    let result = with_md5(args.clone(), None, endpoint.as_ref(), |url| {
+        assert_eq!(
+            url.as_str(),
+            format!("https://metadata.example.org/v1/book?hash={hash}")
+        );
+        Ok(
+            json!({"md5":hash, "isbn":"0-306-40615-2", "title":"<b>Stone Roads</b>", "secret":"never",
+            "cover":"http://127.0.0.1/test.jpg"}),
+        )
+    })?;
+    let hit = &result["candidates"][0];
+    assert_eq!(
+        hit["fields"],
+        json!({"title":"Stone Roads","isbn":"9780306406157"})
+    );
+    assert_eq!(hit["strong"], false);
+    for bad in [
+        json!({"md5":"different","title":"Other"}),
+        json!({"isbn":"9780306406150"}),
+        json!([]),
+    ] {
+        let r = with_md5(args.clone(), None, endpoint.as_ref(), |_| Ok(bad))?;
+        assert_eq!(r["unavailable"], json!(["MD5"]));
+        assert_eq!(r["candidates"], json!([]));
+    }
+    let local = json!({"md5":hash,"sources":[]});
+    let (_, opt) = md5_context(home, &local)?;
+    assert!(opt.is_none());
+    with_md5(local, None, opt.as_ref(), |_| {
+        panic!("MD5 must not leave the library")
+    })?;
+    let path = tmp.path().join("prefs.json");
+    crate::storage::preferences(home, "preferences_export", json!({"path":path}))?;
+    assert!(!std::fs::read_to_string(&path)?.contains("md5Lookup"));
+    crate::storage::preferences(home, "settings", json!({"md5Lookup":""}))?;
+    assert!(md5_context(home, &args).is_err());
+    assert!(md5_context(home, &json!({"md5":"bad","sources":[]})).is_err());
+    Ok(())
+}
+
+#[test]
+fn metadata_list_requires_one_unambiguous_result() -> Result<()> {
+    let hash = "a".repeat(32);
+    let book = json!({"title":"A Book","authors":["A","B"],"publishers":["Press"],"page_count":70});
+    let row = md5_fields(json!({"items":[book]}), &hash)?;
+    assert_eq!(
+        row,
+        json!({"title":"A Book","author":"A, B","pub":"Press","pages":"70"})
+    );
+    assert!(md5_fields(json!({"items":[]}), &hash)?.is_null());
+    assert!(md5_fields(json!({"items":[book,book]}), &hash).is_err());
+    Ok(())
+}

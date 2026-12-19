@@ -1,8 +1,8 @@
 import { desktopDriver } from './desktop.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { randomBytes, createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -110,6 +110,81 @@ try {
   assert(books.every((w) => w.nfiles === 0 && !w.local.length))
   await rpc('catalog', { action: 'rollback' })
   assert.equal((await rpc('bootstrap')).works.length, 0)
+  const hash = createHash('md5').update(readFileSync('tests/fixtures/example.epub')).digest('hex')
+  const csv = path.join(tmp, 'identifiers.csv')
+  const bundle = path.join(tmp, 'identifiers.omnicatalog')
+  const generateIndex = (ids, columns = ',md5,isbn') => {
+    writeFileSync(
+      csv,
+      'id,title,author,series,language,year,category,cover' +
+        columns +
+        '\n' +
+        ids
+          .map(
+            (row, i) => (i ? '302,Example Book' : '301,Field Notes') + ',,Series,eng,2021,小说,' + row + '\n',
+          )
+          .join(''),
+    )
+    return spawnSync('python3', ['docs/catalog/make_catalog.py', csv, bundle], { encoding: 'utf8' })
+  }
+  assert.equal(generateIndex([''], '').status, 0)
+  rmSync(bundle)
+  for (const rows of [
+    [',abc,'],
+    [',,9780306406150'],
+    [',,0306406154'],
+    [',' + hash + ',', ',' + hash.toUpperCase() + ','],
+  ]) {
+    assert.notEqual(generateIndex(rows).status, 0)
+  }
+  const generated = generateIndex([',' + hash.toUpperCase() + ',0-306-40615-2', ',,0-8044-2957-x'])
+  assert.equal(generated.status, 0, generated.stderr)
+  form.set('file', new Blob([readFileSync(bundle)]), 'identifiers.omnicatalog')
+  const upload = await fetch(api + 'upload', {
+    method: 'POST',
+    headers: { Authorization: headers.Authorization },
+    body: form,
+  })
+  assert.equal(upload.status, 200, await upload.text())
+  const state = await rpc('bootstrap')
+  const record = state.works.find((w) => w.id === 301)
+  assert.equal(record.isbn, '9780306406157')
+  assert.equal(record.md5, hash)
+  assert(record.searchable.includes(hash))
+  assert.equal(record.nfiles, 0)
+  assert.equal(state.works.find((w) => w.id === 302).isbn, '9780804429573')
+  const detail = await rpc('detail', { id: 301 })
+  assert.equal(detail.md5, hash)
+  assert.deepEqual(detail.files, [])
+  const result = await rpc('lookup', { md5: hash.toUpperCase(), sources: [] })
+  assert.equal(result.candidates[0].fields.isbn, record.isbn)
+  assert.equal(result.candidates[0].fields.title, record.title)
+  assert.equal(result.candidates[0].strong, false)
+  const conflict = await rpc('lookup', { md5: hash, isbn: '9780804429573', sources: [] })
+  assert.equal(conflict.identifierConflict, true)
+  assert(conflict.candidates.every((h) => !h.strong))
+  const exported = await post('catalog', {}, 'download')
+  assert.equal(exported.status, 200)
+  const reimport = new FormData()
+  reimport.append('request', JSON.stringify({ op: 'catalog', args: { action: 'install' } }))
+  reimport.append('file', await exported.blob(), 'again.omnicatalog')
+  await rpc('catalog', { action: 'rollback' })
+  assert.equal(
+    (
+      await fetch(api + 'upload', {
+        method: 'POST',
+        headers: { Authorization: headers.Authorization },
+        body: reimport,
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await rpc('detail', { id: 301 })).md5, hash)
+  assert.equal((await post('lookup', { md5: 'invalid', sources: [] })).status, 400)
+  assert.equal((await post('lookup', { md5: hash, sources: ['MD5'] })).status, 400)
+  await rpc('settings', { md5Lookup: 'https://metadata.example.org/books/{md5}' })
+  const prefs = await (await post('preferences_export', {}, 'download')).json()
+  assert(!Object.hasOwn(prefs.values, 'md5Lookup'))
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH })
   const p = await browser.newPage({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' })
   p.setDefaultTimeout(9000)
@@ -127,6 +202,25 @@ try {
   await p.goto(origin)
   await p.getByLabel('访问令牌').fill(token)
   await click('连接服务端')
+  await p.locator('.ob-tile').filter({ hasText: 'Field Notes' }).first().click()
+  await click('编辑信息与刮削')
+  const editor = p.locator('dialog')
+  await editor.locator('input[aria-label="MD5"]').waitFor()
+  await p.waitForFunction(
+    (expected) => document.querySelector('input[aria-label="MD5"]')?.value === expected,
+    hash,
+  )
+  assert.equal(await editor.locator('input[aria-label="ISBN"]').inputValue(), '9780306406157')
+  assert.equal(await editor.getByRole('checkbox', { name: 'MD5', exact: true }).isChecked(), false)
+  for (const source of state.lookupSources)
+    await editor.getByRole('checkbox', { name: source, exact: true }).uncheck()
+  await click('匹配当前库')
+  await editor.getByText('MD5 候选', { exact: true }).waitFor()
+  await p.screenshot({ path: '.build/verification/md5-lookup.png' })
+  await editor.getByRole('button', { name: '关闭', exact: true }).last().click()
+  await rpc('settings', { md5Lookup: '' })
+  await rpc('catalog', { action: 'rollback' })
+  await click('刷新书库')
   await p.getByText('书库为空').waitFor()
   assert.equal(await p.evaluate(() => sessionStorage.length + localStorage.length), 0)
   const picker = p.waitForEvent('filechooser')
@@ -141,6 +235,9 @@ try {
   await click('收藏')
   await p.getByRole('button', { name: '已收藏', exact: true }).waitFor()
   const snapshot = await rpc('bootstrap')
+  assert.equal(snapshot.works[0].local[0].md5, hash)
+  const fromLibrary = await rpc('lookup', { md5: hash, sources: [] })
+  assert.equal(fromLibrary.candidates[0].fields.title, 'Stone Roads')
   assert.equal(snapshot.works.length, 1)
   assert.equal(snapshot.shelf.books[snapshot.works[0].id], '1')
   assert(!JSON.stringify(snapshot).includes(tmp))

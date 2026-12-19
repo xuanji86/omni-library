@@ -170,6 +170,10 @@ pub(super) fn identity(q: &Query<'_>, fields: &Value) -> Option<&'static str> {
         return None;
     }
     let title = text(&q.input["title"]);
+    // An ISBN alone can identify candidates, but cannot verify a title for bulk fill.
+    if title.trim().is_empty() {
+        return shared.then_some("isbn");
+    }
     if !agrees(q, title, text(&fields["title"]), shared) {
         return None;
     }

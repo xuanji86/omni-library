@@ -28,8 +28,10 @@ export function desktopDriver() {
     })
   }
 
-  async function attach(p, errors, pick, save) {
+  async function attach(p, errors, pick, save, updates) {
     await p.exposeFunction('invokeOmni', async (cmd, a) => {
+      if (cmd === 'check_update') return updates?.check() ?? null
+      if (cmd === 'install_update' && updates) return updates.install(a.version)
       if (cmd === 'server') return dispatch(cmd, a)
       // Browser request interception does not cover requests from the native backend.
       if (

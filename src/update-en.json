@@ -1,0 +1,20 @@
+{
+  "桌面应用更新": "Desktop updates",
+  "已是最新版本": "You're up to date",
+  "检查中…": "Checking…",
+  "检查更新": "Check for updates",
+  "每天自动检查 GitHub 更新": "Check GitHub daily for updates",
+  "查看更新": "Review update",
+  "仅对此设备生效。确认后才会下载更新。": "Applies to this device. Downloads require your approval.",
+  "正在下载并验证更新，请不要退出应用…": "Downloading and verifying the update. Keep the app open…",
+  "确认后将从 GitHub 下载更新，验证签名后安装并重启。远程书库需要重新连接。": "Download the update from GitHub, verify its signature, install it and restart? Reconnect to your server after restarting.",
+  "稍后提醒": "Remind me later",
+  "下载并安装": "Download and install",
+  "更新状态已变更，请重新检查": "Check for updates again.",
+  "请先完成当前操作再安装更新": "Finish the current operation before installing.",
+  "更新配置不可用": "Update configuration unavailable.",
+  "检查更新失败，请稍后重试": "Could not check for updates. Try again later.",
+  "更新来源不符合预期": "Unexpected update source.",
+  "更新包下载或签名验证失败": "Download or signature verification failed.",
+  "安装失败，请检查应用目录权限或手动更新": "Installation failed. Check permissions or install manually."
+}

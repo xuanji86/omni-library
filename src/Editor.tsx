@@ -440,13 +440,18 @@ function Imports({ data, paths, close, refresh }: PanelProps & { paths: string[]
   )
 }
 
-type Lookup = { candidates: Hit[]; unavailable: string[] }
+type Lookup = { candidates: Hit[]; unavailable: string[]; identifierConflict?: boolean }
 type BookData = Detail & { savedHits?: Record<string, Hit[]> }
 const artworkKey = (file: string) => 'Books/.library/art/' + file
 
-function lookup(values: Fields, sources: string[]) {
+function lookup(values: Fields, sources: string[], md5Lookup?: string) {
   const allowed = ['title', 'author', 'isbn', 'otherISBN', 'series', 'no', 'language', 'cat', 'sub']
-  return api<Lookup>('lookup', { ...Object.fromEntries(allowed.map((k) => [k, values[k] || ''])), sources })
+  return api<Lookup>('lookup', {
+    ...Object.fromEntries(allowed.map((k) => [k, values[k] || ''])),
+    sources,
+    md5: values.md5?.trim() || '',
+    ...(sources.includes('MD5') ? { md5Lookup } : {}),
+  })
 }
 
 function Comparison({
@@ -496,8 +501,16 @@ function Comparison({
   return (
     <div className="ed-candidate">
       <div className="between">
-        <b>{hit.source}</b>
-        <small>{hit.reason === 'cover' ? t('仅封面') : hit.strong ? t('版次匹配') : t('同作品')}</small>
+        <b>{t(hit.source)}</b>
+        <small>
+          {hit.reason === 'md5'
+            ? t('MD5 候选')
+            : hit.reason === 'cover'
+              ? t('仅封面')
+              : hit.strong
+                ? t('版次匹配')
+                : t('同作品')}
+        </small>
       </div>
       <div className="ed-cover">
         {art ? (
@@ -565,6 +578,8 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
       Object.keys(data.languages)[0],
   )
   const [query, search] = useState('')
+  const md5Lookup = data.settings.md5Lookup || ''
+  const providers = md5Lookup ? [...data.lookupSources, 'MD5'] : data.lookupSources
   const [enabled, enable] = useState(data.lookupSources)
   const [lookupByKey, setResult] = useState<Record<string, Lookup>>({})
   const [images, image] = useState<Record<string, string>>({})
@@ -585,7 +600,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
   const localized = !!work && code !== work.lang
   const locked = work ? (localized ? work.languageLocks[code] || [] : work.lockedFields) : []
   const currentResult = lookupByKey[key]
-  const hits = candidatesFor(saved, currentResult?.candidates || [], enabled, data.lookupSources)
+  const hits = candidatesFor(saved, currentResult?.candidates || [], enabled, providers)
   const matches = useMemo(
     () =>
       findWorks(
@@ -596,6 +611,12 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
   )
   const available = !failLoad && (creating || matches.some((w) => w.id === selected))
   const ready = available && !busy && !loading && !!draft.title?.trim()
+  const canSearch =
+    available &&
+    !busy &&
+    !loading &&
+    (ready || !!draft.isbn?.trim() || !!draft.md5?.trim()) &&
+    (enabled.some((s) => s !== 'MD5') || !!draft.md5?.trim())
   const dirty = editKeys.some((k) => (draft[k] || '') !== (base[k] || ''))
   const cover = draft.cover
     ? artworkKey(draft.cover)
@@ -777,7 +798,11 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
 
   async function scrape(multiple: boolean) {
     const targets = multiple ? data.works.filter((w) => chosen.has(w.id)) : [work]
-    if (!targets.length || !enabled.length || busy) return
+    if (!targets.length || busy) return
+    if (!multiple && draft.md5?.trim() && !/^[a-f0-9]{32}$/i.test(draft.md5.trim())) {
+      warn(t('MD5 应为 32 位十六进制字符'))
+      return
+    }
     wait(true)
     stop.current = false
     warn('')
@@ -787,6 +812,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
       skipped = 0
     try {
       if (
+        enabled.length > 0 &&
         !(await confirm(
           (multiple
             ? t('将查询 {n} 部作品，唯一高置信结果会补全缺失信息和封面。').replace(
@@ -795,7 +821,8 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
               )
             : t('将查询当前作品，不会直接修改书目。')) +
             '\n' +
-            t('所选服务可看到查询用的标题、作者或 ISBN 及你的公网 IP。'),
+            t('所选服务可看到查询用的标题、作者或 ISBN 及你的公网 IP。') +
+            (enabled.includes('MD5') ? '\n' + t('所选版本的 MD5 将发送至 ') + new URL(md5Lookup).origin : ''),
           { title: t('确认联网刮削') },
         ))
       )
@@ -809,11 +836,13 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
               ? fields(item, await api<Detail>('detail', { id: item.id }), item.lang)
               : { ...draft, language: code }
           if (stop.current) break
-          const answer = await lookup(values, enabled)
+          const answer = await lookup(values, enabled, md5Lookup)
           if (stop.current) break
           const resultKey = multiple && item ? item.id + ':' + item.lang : key
           setResult((prev) => ({ ...prev, [resultKey]: answer }))
-          if (answer.unavailable.length === enabled.length) failed++
+          if (!multiple && answer.identifierConflict) warn(t('MD5 对应的 ISBN 与其他信息冲突，请核对版次。'))
+          if (enabled.length && answer.unavailable.length === enabled.length && !answer.candidates.length)
+            failed++
           else if (multiple && item) {
             const match = missingFields(answer.candidates, item, values)
             if (!match) {
@@ -872,7 +901,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
       <div className="ed-form" style={{ maxHeight: 'calc(92dvh - 92px)' }}>
         <fieldset className="ed-fields ed-toolbar" style={{ flexShrink: 0 }} disabled={busy || loading}>
           <div className="line grow">
-            {data.lookupSources.map((name) => (
+            {providers.map((name) => (
               <label key={name}>
                 <input
                   type="checkbox"
@@ -886,9 +915,9 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
             ))}
             {!data.lookupSources.length && <small>{t('没有可用的刮削源')}</small>}
           </div>
-          <button disabled={!ready || !enabled.length} onClick={() => scrape(false)}>
+          <button disabled={!canSearch} onClick={() => scrape(false)}>
             <Search size={14} />
-            {t('重新刮削')}
+            {t(enabled.length ? '重新刮削' : '匹配当前库')}
           </button>
           {batch && (
             <button
@@ -1028,6 +1057,24 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
                   </div>
                   {!manual && <button onClick={() => save(true)}>{t('恢复本语言信息…')}</button>}
                 </div>
+                <label className="ed-entry">
+                  <span title={t('仅用于查询，不修改文件指纹')}>MD5</span>
+                  <input
+                    aria-label="MD5"
+                    placeholder={t('仅用于查询，不修改文件指纹')}
+                    value={draft.md5 || ''}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => {
+                      patch({ md5: e.target.value })
+                      setResult((old) => {
+                        const next = { ...old }
+                        delete next[key]
+                        return next
+                      })
+                    }}
+                  />
+                </label>
                 {columns.map(([k, label]) => {
                   const val = draft[k] || ''
                   const name = k === 'title' && localized ? t('译名') : t(label)

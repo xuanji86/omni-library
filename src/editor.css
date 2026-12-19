@@ -381,3 +381,7 @@ dialog.modal.wide:has(.ed-form) {
     position: static;
   }
 }
+.ed-entry input[aria-label='MD5'] {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}

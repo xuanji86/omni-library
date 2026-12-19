@@ -21,6 +21,7 @@
 !/scripts/check.sh
 !/scripts/check-release.mjs
 !/scripts/package-release.mjs
+!/scripts/sign-updates.mjs
 !/src/
 !/src/*.ts
 !/src/*.tsx

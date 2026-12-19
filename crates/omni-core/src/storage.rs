@@ -9,7 +9,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 pub fn defaults() -> Value {
-    json!({"theme":"dark","card":158,"gap":26,"rad":10,"fit":true,"author":true,"year":true,"number":true,"counts":false,"showLang":false,"summary":true,"font":14,"spacing":170,"order":"large","external":"","hideBad":false,"sort":"series","seriesOrder":[],"descending":false,"layout":"grid","lang":"","cat":"","series":"","canon":false,"cover":false,"parallel":3,"timeout":180,"format":"epub","mirror":"auto","autoCollect":true,"directory":"","locale":"zh","hue":38,"sat":0,"motion":false})
+    json!({"theme":"dark","card":158,"gap":26,"rad":10,"fit":true,"author":true,"year":true,"number":true,"counts":false,"showLang":false,"summary":true,"font":14,"spacing":170,"order":"large","external":"","md5Lookup":"","hideBad":false,"sort":"series","seriesOrder":[],"descending":false,"layout":"grid","lang":"","cat":"","series":"","canon":false,"cover":false,"parallel":3,"timeout":180,"format":"epub","mirror":"auto","autoCollect":true,"directory":"","locale":"zh","hue":38,"sat":0,"motion":false})
 }
 pub fn external_url(template: &str, md5: &str) -> Result<String> {
     if template.len() > 2048
@@ -34,6 +34,18 @@ pub fn external_url(template: &str, md5: &str) -> Result<String> {
     }
     Ok(url.to_string())
 }
+pub(crate) fn md5_endpoint(template: &str, hash: &str) -> Result<url::Url> {
+    let url = url::Url::parse(&external_url(template, hash)?)?;
+    if url.port().is_some()
+        || url
+            .domain()
+            .is_none_or(|h| !h.contains('.') || h.ends_with(".localhost"))
+        || !(url.path().contains(hash) || url.query().is_some_and(|q| q.contains(hash)))
+    {
+        return Err("请使用公共 HTTPS 域名和默认端口，地址中需包含 {md5}".into());
+    }
+    Ok(url)
+}
 fn merge(mut original: Value, patch: &Value) -> Result<Value> {
     for (k, v) in patch.as_object().ok_or("配置必须是 JSON 对象")? {
         let Some(old) = original.get_mut(k) else {
@@ -52,6 +64,9 @@ fn merge(mut original: Value, patch: &Value) -> Result<Value> {
                 })
             }),
             "order" => matches!(v.as_str(), Some("large" | "small" | "new")),
+            "md5Lookup" => v.as_str().is_some_and(|s| {
+                s.is_empty() || md5_endpoint(s, "00000000000000000000000000000000").is_ok()
+            }),
             "external" => v.as_str().is_some_and(|s| {
                 s.is_empty() || external_url(s, "00000000000000000000000000000000").is_ok()
             }),
@@ -135,6 +150,7 @@ pub fn preferences(home: &Path, op: &str, args: Value) -> Result<Value> {
             // Series names can reveal private catalog entries. Keep them local.
             patch.remove("seriesOrder");
             patch.remove("external");
+            patch.remove("md5Lookup");
             patch.remove("mobile");
             if let Some(f) = patch.get_mut("fit") {
                 if f.is_string() {
@@ -155,6 +171,7 @@ pub fn preferences(home: &Path, op: &str, args: Value) -> Result<Value> {
             pack.as_object_mut().unwrap().remove("directory");
             pack.as_object_mut().unwrap().remove("seriesOrder");
             pack.as_object_mut().unwrap().remove("external");
+            pack.as_object_mut().unwrap().remove("md5Lookup");
             let path = Path::new(args["path"].as_str().ok_or("请选择路径")?);
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 return Err("请选择 .json 文件".into());
