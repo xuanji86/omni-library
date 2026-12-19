@@ -16,7 +16,7 @@ const allowed = [
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
   /^src-tauri\/(?:src\/\w+\.rs|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
   /^crates\/omni-(?:core|server)\/(?:Cargo\.toml|examples\/backend_driver\.rs|src\/(?:\w+\/)*\w+\.rs)$/,
-  /^scripts\/(?:(?:check|build)\.sh|check-release\.mjs)$/,
+  /^scripts\/(?:(?:check|build)\.sh|(?:check|package)-release\.mjs)$/,
   /^tests\/(?:(?:ui|web|desktop)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
 ]
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)

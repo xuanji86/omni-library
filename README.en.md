@@ -7,6 +7,12 @@
 **A personal library for offline reading and a self-hosted collection across devices.**
 
 [![Build](https://github.com/xuanji86/omni-library/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/xuanji86/omni-library/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/xuanji86/omni-library?label=Release&color=e5482d)](https://github.com/xuanji86/omni-library/releases/latest)
+[![macOS · Windows · Linux](https://img.shields.io/badge/macOS_%C2%B7_Windows_%C2%B7_Linux-343941?style=flat)](#downloads)
+[![Tauri 2](https://img.shields.io/badge/Tauri_2-253b44?style=flat&logo=tauri&logoColor=24c8db)](#development)
+[![Rust](https://img.shields.io/badge/Rust-3b3330?style=flat&logo=rust&logoColor=ffffff)](#development)
+[![React](https://img.shields.io/badge/React-213849?style=flat&logo=react&logoColor=61dafb)](#development)
+[![Docker](https://img.shields.io/badge/Docker-195aa2?style=flat&logo=docker&logoColor=ffffff)](#self-hosting)
 
 [简体中文](README.md) · English　 /　 [Downloads](#downloads)　 [Self-hosting](#self-hosting)　 [Development](#development)
 
@@ -29,15 +35,18 @@ Drop an EPUB or PDF into the library, confirm the title and language, then add i
 
 ## Downloads
 
-Open a successful [GitHub Actions run](https://github.com/xuanji86/omni-library/actions/workflows/build.yml) and select your platform under **Artifacts**.
+Download an installer directly below or open the [latest release](https://github.com/xuanji86/omni-library/releases/latest) for notes and all files.
 
-| Platform | Architecture | Distribution |
+| Platform | Architecture | Direct downloads |
 | --- | --- | --- |
-| macOS 14+ | Apple Silicon · Intel | DMG and zipped app |
-| Windows | x64 | EXE and MSI |
-| Linux | x64 | AppImage, DEB and RPM |
-| Web server | Linux x64 | Server binary and bundled frontend |
-| Docker | AMD64 · ARM64 | [GHCR image](https://github.com/xuanji86/omni-library/pkgs/container/omni-library) |
+| macOS 14+ | Apple Silicon | [DMG](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-arm64.dmg) · [ZIP](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-arm64.zip) |
+| macOS 14+ | Intel | [DMG](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-x64.dmg) · [ZIP](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-x64.zip) |
+| Windows | x64 | [EXE](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Windows-x64.exe) · [MSI](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Windows-x64.msi) |
+| Linux | x64 | [AppImage](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.AppImage) · [DEB](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.deb) · [RPM](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.rpm) |
+| Web server | Linux x64 | [TAR.GZ](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Server-Linux-x64.tar.gz) |
+| Docker | AMD64 · ARM64 | [Build from source](#self-hosting) |
+
+[SHA-256 checksums](https://github.com/xuanji86/omni-library/releases/latest/download/SHA256SUMS) · [All releases](https://github.com/xuanji86/omni-library/releases)
 
 The desktop app runs independently without Docker. Builds do not carry a distribution certificate or Apple notarization.
 
@@ -119,7 +128,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images. Version tags also create a draft release with checksums.
+The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.0`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
 
 Before committing, run `node scripts/check-release.mjs` and review `git diff --cached`. Use only synthetic fixtures and verified demo screenshots. Never commit personal catalogs, records, source lists, tokens or screenshots of real libraries.
 

@@ -7,6 +7,12 @@
 **一个人的数字书房。桌面离线阅读，多台设备共用你的服务器。**
 
 [![Build](https://github.com/xuanji86/omni-library/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/xuanji86/omni-library/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/xuanji86/omni-library?label=Release&color=e5482d)](https://github.com/xuanji86/omni-library/releases/latest)
+[![macOS · Windows · Linux](https://img.shields.io/badge/macOS_%C2%B7_Windows_%C2%B7_Linux-343941?style=flat)](#下载)
+[![Tauri 2](https://img.shields.io/badge/Tauri_2-253b44?style=flat&logo=tauri&logoColor=24c8db)](#开发)
+[![Rust](https://img.shields.io/badge/Rust-3b3330?style=flat&logo=rust&logoColor=ffffff)](#开发)
+[![React](https://img.shields.io/badge/React-213849?style=flat&logo=react&logoColor=61dafb)](#开发)
+[![Docker](https://img.shields.io/badge/Docker-195aa2?style=flat&logo=docker&logoColor=ffffff)](#自部署)
 
 简体中文 · [English](README.en.md)　 /　 [下载](#下载)　 [自部署](#自部署)　 [开发](#开发)
 
@@ -29,15 +35,18 @@
 
 ## 下载
 
-打开 [GitHub Actions](https://github.com/xuanji86/omni-library/actions/workflows/build.yml)，选择一次成功的构建，从页面底部 **Artifacts** 下载对应平台的压缩包。
+在下表直接下载，或打开 [最新发行版](https://github.com/xuanji86/omni-library/releases/latest) 查看更新说明和全部文件。
 
-| 环境 | 架构 | 包内文件 |
+| 平台 | 架构 | 直接下载 |
 | --- | --- | --- |
-| macOS 14+ | Apple Silicon · Intel | DMG、应用 ZIP |
-| Windows | x64 | EXE、MSI |
-| Linux | x64 | AppImage、DEB、RPM |
-| Web 服务端 | Linux x64 | 服务程序与前端静态文件 |
-| Docker | AMD64 · ARM64 | [GHCR 镜像](https://github.com/xuanji86/omni-library/pkgs/container/omni-library) |
+| macOS 14+ | Apple Silicon | [DMG](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-arm64.dmg) · [ZIP](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-arm64.zip) |
+| macOS 14+ | Intel | [DMG](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-x64.dmg) · [ZIP](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-macOS-x64.zip) |
+| Windows | x64 | [EXE](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Windows-x64.exe) · [MSI](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Windows-x64.msi) |
+| Linux | x64 | [AppImage](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.AppImage) · [DEB](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.deb) · [RPM](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Linux-x64.rpm) |
+| Web 服务端 | Linux x64 | [TAR.GZ](https://github.com/xuanji86/omni-library/releases/latest/download/Omni-Library-Server-Linux-x64.tar.gz) |
+| Docker | AMD64 · ARM64 | [从源码构建](#自部署) |
+
+[SHA-256 校验清单](https://github.com/xuanji86/omni-library/releases/latest/download/SHA256SUMS) · [全部版本](https://github.com/xuanji86/omni-library/releases)
 
 桌面版可以独立运行，无需安装 Docker。构建产物尚未使用发行证书签名或通过 Apple 公证。
 
@@ -119,7 +128,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会发布多架构容器镜像。版本标签还会创建包含校验和的草稿发布。
+[构建流水线](.github/workflows/build.yml) 响应 main 推送、版本标签、PR 和手动运行。main 和版本标签推送会构建多架构镜像并推送到私有 GHCR。推送与应用版本一致的标签（如 `v0.3.0`）后，全部检查和构建通过才会自动发布安装包、Web 归档和 SHA-256 校验清单。
 
 提交前执行 `node scripts/check-release.mjs`，再审阅 `git diff --cached`。只允许虚构测试数据和已经核验的演示截图。不要提交私人书目、个人记录、来源清单、令牌或真实书库截图。
 

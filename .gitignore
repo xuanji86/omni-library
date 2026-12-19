@@ -20,6 +20,7 @@
 !/scripts/build.sh
 !/scripts/check.sh
 !/scripts/check-release.mjs
+!/scripts/package-release.mjs
 !/src/
 !/src/*.ts
 !/src/*.tsx

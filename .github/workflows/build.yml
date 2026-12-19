@@ -130,22 +130,24 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-  draft:
+  release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     needs: [desktop, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           pattern: "!*.dockerbuild"
+      - run: node scripts/package-release.mjs "$GITHUB_REF_NAME" artifacts packages
       - run: |
-          for dir in artifacts/*; do
-            (cd "$dir" && zip -qr "../../$(basename "$dir").zip" .)
-          done
-          sha256sum ./*.zip > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes ./*.zip SHA256SUMS
+          cd packages
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Omni Library $GITHUB_REF_NAME" --generate-notes ./*
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
