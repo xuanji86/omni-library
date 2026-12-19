@@ -1,7 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod audio;
+#[cfg(target_os = "macos")]
+mod cinema;
+#[cfg(target_os = "macos")]
+mod paired;
+mod playback;
+#[cfg(target_os = "macos")]
+mod plugin;
 mod remote;
 mod updates;
-use omni_core::{storage, Result, Runtime};
+#[cfg(target_os = "macos")]
+mod vault;
+#[cfg(not(target_os = "macos"))]
+mod video;
+use omni_core::{locations::Locations, storage, Result, Runtime};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -20,9 +32,13 @@ async fn server(
 ) -> std::result::Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if kind == "download" {
-            app.state::<Runtime>()
+            app.state::<Locations>()
+                .primary
                 .guard_export(req["local"].as_str().unwrap_or_default())
                 .map_err(|e| e.to_string())?;
+        }
+        if matches!(kind.as_str(), "disconnect" | "connect" | "select") {
+            app.state::<audio::Engine>().stop();
         }
         app.state::<remote::Remote>().run(&kind, req)
     })
@@ -31,7 +47,30 @@ async fn server(
 }
 
 #[tauri::command]
+async fn locations(app: tauri::AppHandle, req: Value) -> std::result::Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = app
+            .state::<Locations>()
+            .request(&req)
+            .map_err(|e| e.to_string())?;
+        if matches!(req["action"].as_str(), Some("leave" | "enter")) {
+            app.state::<audio::Engine>().stop();
+            #[cfg(target_os = "macos")]
+            let _ = app.run_on_main_thread(cinema::close);
+        }
+        #[cfg(target_os = "macos")]
+        if req["action"] == "leave" {
+            app.state::<paired::Pairs>().close(req["session"].as_str());
+        }
+        Ok(data)
+    })
+    .await
+    .map_err(|_| "媒体库选择中断")?
+}
+
+#[tauri::command]
 async fn library(
+    location: String,
     app: tauri::AppHandle,
     op: String,
     mut args: Value,
@@ -46,21 +85,55 @@ async fn library(
         }
     }
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Runtime>()
-            .request(&op, args)
-            .map_err(|e| e.to_string())
+        let all = app.state::<Locations>();
+        if location == "remote" && matches!(op.as_str(), "busy" | "expand" | "media_expand") {
+            return all.primary.request(&op, args).map_err(|e| e.to_string());
+        }
+        let rt = all.resolve(&location).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let _gate = paired::SNAPSHOT.read().map_err(|_| "备份状态错误")?;
+        let value = rt.request(&op, args).map_err(|e| e.to_string())?;
+        all.resolve(&location).map_err(|e| e.to_string())?;
+        Ok(value)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn jav_metadata(
+    location: String,
+    app: tauri::AppHandle,
+    req: Value,
+) -> std::result::Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let all = app.state::<Locations>();
+        let rt = all.resolve(&location).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let _gate = paired::SNAPSHOT.read().map_err(|_| "备份状态错误")?;
+        let value = omni_core::media::jav::dispatch(&rt, &req).map_err(|e| e.to_string())?;
+        all.resolve(&location).map_err(|e| e.to_string())?;
+        Ok(value)
+    })
+    .await
+    .map_err(|_| "元数据任务中断")?
+}
+
+#[tauri::command]
 async fn thumbnail(
+    location: String,
     app: tauri::AppHandle,
     key: String,
     width: u32,
 ) -> std::result::Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        storage::thumbnail(&app.state::<Runtime>().home, &key, width).map_err(|e| e.to_string())
+        app.state::<Locations>()
+            .resolve(&location)
+            .map_err(|e| e.to_string())?
+            .request("cover", serde_json::json!({"key":key,"width":width}))
+            .map_err(|e| e.to_string())?
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| "封面不可用".to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -68,23 +141,37 @@ async fn thumbnail(
 #[tauri::command]
 fn local_file(
     app: tauri::AppHandle,
-    state: State<Runtime>,
+    all: State<Locations>,
+    location: String,
     action: String,
     file: String,
     template: Option<String>,
+    library: Option<String>,
 ) -> std::result::Result<(), String> {
     let res = (|| -> Result<()> {
-        let root = &state.home;
-        if action == "data" {
-            app.opener()
-                .open_path(root.to_string_lossy().to_string(), None::<&str>)?;
-            return Ok(());
-        }
         if action == "remote_external" {
             app.opener().open_url(
                 storage::external_url(template.as_deref().unwrap_or(""), &file)?,
                 None::<&str>,
             )?;
+            return Ok(());
+        }
+        let state = all.resolve(&location)?;
+        if action == "media" || action == "media_reveal" {
+            let (path, _) = omni_core::media::local_asset(&state, &file)?;
+            if action == "media_reveal" {
+                app.opener().reveal_item_in_dir(path)?
+            } else {
+                app.opener()
+                    .open_path(path.to_string_lossy().to_string(), None::<&str>)?
+            }
+            return Ok(());
+        }
+        let child = state.book(library.as_deref().unwrap_or("main"))?;
+        let root = child.as_deref().map_or(&state.home, |rt| &rt.home);
+        if action == "data" {
+            app.opener()
+                .open_path(root.to_string_lossy().to_string(), None::<&str>)?;
             return Ok(());
         }
         if action == "external" {
@@ -138,8 +225,57 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0)
 }
 fn main() {
+    #[cfg(not(target_os = "macos"))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--omni-libmpv")) {
+        std::process::exit(if video::worker().is_ok() { 0 } else { 1 });
+    }
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("omnimedia", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = if request.uri().path().starts_with("/remote-") {
+                    app.state::<remote::Remote>().audio(request)
+                } else {
+                    (|| -> Result<_> {
+                        let (ticket, asset) = request
+                            .uri()
+                            .path()
+                            .trim_start_matches('/')
+                            .split_once('/')
+                            .ok_or("无效媒体地址")?;
+                        let rt = app.state::<Locations>().resolve(ticket)?;
+                        let uri = format!("/{asset}").parse()?;
+                        let mut request = request;
+                        *request.uri_mut() = uri;
+                        playback::respond(&rt.home, request)
+                    })()
+                };
+                responder.respond(result.unwrap_or_else(|_| {
+                    tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .unwrap()
+                }));
+            });
+        })
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) {
+                vault::lock(window.app_handle(), false);
+                cinema::close();
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    window.state::<audio::Engine>().stop();
+                    window.state::<paired::Pairs>().close(None);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (window, event);
+        })
         .manage(remote::Remote::default())
+        .manage(audio::Engine::default())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -184,11 +320,34 @@ fn main() {
         .setup(|app| {
             let home = app.path().app_data_dir()?;
             let legacy = app.path().data_dir()?.join("Star Trek Library");
-            app.manage(Runtime::new(home, legacy).map_err(|e| e.to_string())?);
+            let rt = Runtime::new(home, legacy).map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            app.manage(vault::Vault::for_runtime(&rt));
+            let preview = app.path().data_dir()?.join("org.omnilibrary.preview.media");
+            app.manage(Locations::new(rt, preview).map_err(|e| e.to_string())?);
+            #[cfg(target_os = "macos")]
+            {
+                app.manage(paired::Pairs::default());
+                paired::watch(app.handle().clone());
+                vault::watch(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            audio::audio,
+            #[cfg(not(target_os = "macos"))]
+            video::play_video,
+            #[cfg(target_os = "macos")]
+            cinema::cinema,
+            #[cfg(target_os = "macos")]
+            vault::private_area,
+            #[cfg(target_os = "macos")]
+            paired::paired,
+            #[cfg(target_os = "macos")]
+            plugin::video_plugin,
+            locations,
             library,
+            jav_metadata,
             thumbnail,
             local_file,
             quit,
@@ -199,6 +358,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Omni Library failed to start")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(&event, tauri::RunEvent::Exit) {
+                cinema::close();
+                app.state::<audio::Engine>().stop();
+                app.state::<paired::Pairs>().close(None);
+            }
             #[cfg(target_os = "macos")]
             if matches!(
                 &event,
@@ -221,12 +386,7 @@ fn main() {
                     api.prevent_exit();
                 }
                 #[cfg(target_os = "macos")]
-                if !installing
-                    && app
-                        .state::<Runtime>()
-                        .busy
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                {
+                if !installing && app.state::<Locations>().busy() {
                     if let Some(w) = app.get_webview_window("main") {
                         api.prevent_exit();
                         let _ = w.show();
@@ -368,23 +528,101 @@ fn browser_fixture() -> Result<()> {
     let d = tempfile::tempdir()?;
     let rt = Runtime::new(d.path().join("library"), d.path().join("legacy"))?;
     let bridge = remote::Remote::default();
+    let engine = audio::Engine::default();
+    #[cfg(target_os = "macos")]
+    let private = vault::Vault::for_runtime(&rt);
+    let all = Locations::new(rt, d.path().join("stable"))?;
+    #[cfg(target_os = "macos")]
+    let pairs = paired::Pairs::default();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
-        let (op, args): (String, Value) = serde_json::from_str(&line?)?;
-        let response: Result<Value> = if op == "server" {
-            bridge
-                .run(args["kind"].as_str().unwrap(), args["req"].clone())
+        let (op, args, scope): (String, Value, Option<String>) = serde_json::from_str(&line?)?;
+        let response: Result<Value> = (|| {
+            #[cfg(target_os = "macos")]
+            if op == "paired" {
+                if !matches!(args["req"]["action"].as_str(), Some("list" | "preflight")) {
+                    let allowed = std::env::var("OMNI_TEST_ORIGIN")?;
+                    if !allowed.starts_with("http://127.0.0.1:")
+                        || args["req"]["address"]
+                            .as_str()
+                            .is_some_and(|s| s != allowed)
+                        || args["req"]["path"].is_string()
+                    {
+                        return Err("测试库仅限隔离回环地址".into());
+                    }
+                }
+                return pairs.run(&all, &bridge, &args["req"]);
+            }
+            if op == "locations" {
+                let out = all.request(&args["req"])?;
+                #[cfg(target_os = "macos")]
+                if args["req"]["action"] == "leave" {
+                    pairs.close(args["req"]["session"].as_str());
+                }
+                return Ok(out);
+            }
+            let rt = match scope.as_deref() {
+                Some("remote") | None => all.primary.clone(),
+                Some(ticket) => all.resolve(ticket)?,
+            };
+            if op == "server" {
+                bridge
+                    .run(args["kind"].as_str().unwrap(), args["req"].clone())
+                    .map_err(Into::into)
+            } else if op == "audio" {
+                let mut req = args["req"].clone();
+                if req["volume"].is_number() {
+                    req["volume"] = serde_json::json!(0.0);
+                }
+                audio::control(
+                    &engine,
+                    #[cfg(target_os = "macos")]
+                    &private,
+                    &rt,
+                    &bridge,
+                    args["session"].as_str().unwrap().into(),
+                    serde_json::from_value(req)?,
+                )
                 .map_err(Into::into)
-        } else if op == "thumbnail" {
-            storage::thumbnail(
-                &rt.home,
-                args["key"].as_str().unwrap(),
-                args["width"].as_u64().unwrap() as u32,
-            )
-            .map(Value::String)
-        } else {
-            rt.request(&op, args)
-        };
+            } else if op == "thumbnail" {
+                storage::thumbnail(
+                    &rt.home,
+                    args["key"].as_str().unwrap(),
+                    args["width"].as_u64().unwrap() as u32,
+                )
+                .map(Value::String)
+            } else {
+                match op.as_str() {
+                    "jav_metadata"
+                        if matches!(
+                            args["req"]["action"].as_str(),
+                            Some(
+                                "sources"
+                                    | "local"
+                                    | "apply"
+                                    | "scan"
+                                    | "switch"
+                                    | "saved"
+                                    | "actor_read"
+                                    | "actor_save"
+                                    | "actor_remove"
+                            )
+                        ) =>
+                    {
+                        omni_core::media::jav::dispatch(&rt, &args["req"])
+                    }
+                    #[cfg(target_os = "macos")]
+                    "private_area" => {
+                        vault::fixture(&private, &all.primary.home, args["req"].clone())
+                    }
+                    #[cfg(target_os = "macos")]
+                    "video_plugin" if args["action"] == "status" => {
+                        plugin::manage(&all.primary.home, "status")
+                    }
+                    _ => rt.request(&op, args),
+                }
+            }
+        })();
         let data = match response {
             Ok(v) => serde_json::json!({"ok":v}),
             Err(e) => serde_json::json!({"error":e.to_string()}),

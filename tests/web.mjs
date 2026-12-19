@@ -202,6 +202,12 @@ try {
   await p.goto(origin)
   await p.getByLabel('访问令牌').fill(token)
   await click('连接服务端')
+  await btnTypes()
+  async function btnTypes() {
+    await p.getByRole('heading', { name: '资源类型' }).waitFor()
+    assert.equal(await p.locator('.location-card').count(), 0)
+    await click('电子书')
+  }
   await p.locator('.ob-tile').filter({ hasText: 'Field Notes' }).first().click()
   await click('编辑信息与刮削')
   const editor = p.locator('dialog')
@@ -241,26 +247,46 @@ try {
   assert.equal(snapshot.works.length, 1)
   assert.equal(snapshot.shelf.books[snapshot.works[0].id], '1')
   assert(!JSON.stringify(snapshot).includes(tmp))
+  const grant = await post('book', { file: snapshot.works[0].local[0].file }, 'grant-file')
+  assert.equal(grant.status, 200)
+  const { ticket } = await grant.json()
+  const url = origin + '/fetch/' + ticket
+  const cookie = grant.headers.get('set-cookie').split(';')[0]
+  assert.equal((await fetch(url)).status, 401)
+  const streamResponse = await fetch(url, { headers: { Cookie: cookie } })
+  assert.equal(streamResponse.status, 200)
+  assert.deepEqual(Buffer.from(await streamResponse.arrayBuffer()), readFileSync(book))
+  assert.equal((await fetch(url, { headers: { Cookie: cookie } })).status, 401)
+  console.log('PASS cookie-bound download, byte match and single redemption')
   const download = p.waitForEvent('download')
   await click('下载到设备')
   assert.deepEqual(readFileSync(await (await download).path()), readFileSync(book))
   await p.screenshot({ path: '.build/verification/web.png' })
   // Exercise the desktop Rust HTTP client through the actual React switch.
   // Only the native window, file choosers and IPC transport are replaced.
+  process.env.OMNI_TEST_ORIGIN = origin
   driver = desktopDriver()
+  delete process.env.OMNI_TEST_ORIGIN
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 820 } })
   desktop.setDefaultTimeout(15000)
   const localCopy = path.join(tmp, 'copy.epub')
   const pick = () => [path.resolve('tests/fixtures/note.pdf')]
   await driver.attach(desktop, errors, pick, () => localCopy)
   desktop.on('pageerror', (e) => errors.push(String(e)))
+  // Do not charge a cold Cargo build against the UI interaction timeout.
+  await driver.dispatch('locations', { req: { action: 'list' } })
   await desktop.goto(origin)
+  await desktop.getByRole('button', { name: '本机媒体库', exact: true }).click()
+  await desktop.getByRole('button', { name: '电子书', exact: true }).click()
   await desktop.getByText('书库为空').waitFor()
   const press = (name) => desktop.getByRole('button', { name, exact: true }).click()
-  await press('书库连接')
+  await press('媒体库')
+  await press('切换媒体库')
+  await press('自部署服务器')
   await desktop.getByLabel('服务端地址').fill(origin)
   await desktop.getByLabel('访问令牌').fill(token)
   await press('连接服务端')
+  await press('电子书')
   await desktop.locator('.ob-tile').filter({ hasText: 'Stone Roads' }).first().click()
   await press('已收藏')
   await desktop.getByRole('button', { name: '收藏', exact: true }).waitFor()
@@ -284,13 +310,172 @@ try {
   assert.equal((await rpc('bootstrap')).works.length, 2)
   assert.equal((await driver.dispatch('bootstrap')).works.length, 0)
   await press('书库连接')
-  await press('断开并返回本机书库')
+  await press('断开并返回首页')
+  await press('本机媒体库')
+  await press('电子书')
   await desktop.getByText('书库为空').waitFor()
   await assert.rejects(bridge('rpc', { address: origin, call: { op: 'bootstrap', args: {} } }), /断开/)
   await click('书库连接')
   await click('退出登录')
   await p.getByLabel('访问令牌').waitFor()
   assert.equal(await p.getByLabel('访问令牌').inputValue(), '')
+  const spaces = (call) => fetch(api + 'spaces', { method: 'POST', headers, body: JSON.stringify(call) })
+  assert.equal((await fetch(api + 'spaces', { method: 'POST' })).status, 401)
+  const makeSpace = { id: randomBytes(16).toString('hex'), action: 'create', name: '新工作室' }
+  assert.equal((await spaces(makeSpace)).status, 200)
+  assert.equal((await spaces(makeSpace)).status, 200)
+  assert.equal((await (await spaces({ action: 'list' })).json()).length, 2)
+  const encryptedId = randomBytes(16).toString('hex')
+  assert.equal(
+    (await spaces({ id: encryptedId, action: 'create', name: '加密样本', encrypted: true })).status,
+    200,
+  )
+  const scoped = (id, op, args) =>
+    fetch(api + 'rpc', {
+      method: 'POST',
+      headers: { ...headers, 'x-omni-space': id },
+      body: JSON.stringify({ op, args }),
+    })
+  assert.equal((await scoped(encryptedId, 'bootstrap', {})).status, 400)
+  assert.equal((await scoped('../x', 'bootstrap', {})).status, 400)
+  assert.equal((await (await scoped(makeSpace.id, 'bootstrap', {})).json()).works.length, 0)
+  assert.equal(
+    (
+      await scoped(makeSpace.id, 'import', {
+        manual: true,
+        newTitle: '仅在新库',
+        series: '系列',
+        language: '中文',
+        category: '小说',
+      })
+    ).status,
+    200,
+  )
+  assert.equal((await rpc('bootstrap')).works.length, 2)
+  await p.getByLabel('访问令牌').fill(token)
+  await click('连接服务端')
+  await p.getByRole('heading', { name: '云端媒体库' }).waitFor()
+  await p.getByText('新工作室', { exact: true }).waitFor()
+  assert(await p.getByRole('button', { name: '加密样本' }).isDisabled())
+  await p.screenshot({ path: '.build/verification/cloud-spaces.png' })
+  await click('新工作室')
+  await click('电子书')
+  await p.locator('.ob-tile').filter({ hasText: '仅在新库' }).first().waitFor()
+  await click('媒体库')
+  await click('切换云端库')
+  await click('云端媒体库')
+  await click('电子书')
+  await p.locator('.ob-tile').filter({ hasText: 'Stone Roads' }).first().waitFor()
+  assert.equal(await p.getByText('仅在新库').count(), 0)
+  console.log('PASS cloud roots, idempotency, Web switching, encrypted and invalid scopes rejected')
+  if (process.platform === 'darwin') {
+    // Both the home and the cloud are temporary, and the credential store is
+    // process-local. Use real APFS encryption, HTTP and libgit2 via the fixture.
+    await press('媒体库')
+    await press('切换媒体库')
+    await press('新建本机媒体库')
+    await desktop.getByLabel('媒体库名称').fill('配对试验')
+    await desktop.getByLabel(/同时在云端创建/).check()
+    await press('继续配对')
+    await desktop.getByLabel('服务器地址').fill(origin)
+    await desktop.getByLabel('访问令牌').fill(token)
+    await desktop.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
+    await desktop.getByLabel('确认备份密码').fill('synthetic-password')
+    await desktop.getByLabel(/我同意在本机钥匙串/).check()
+    await press('创建并配对')
+    const paired = desktop.locator('.location-card').filter({ hasText: '配对试验' })
+    await paired.waitFor()
+    await paired.click()
+    await desktop.getByLabel('备份密码', { exact: true }).fill('wrong-pass')
+    await press('解锁并打开')
+    await desktop.getByRole('alert').filter({ hasText: '解锁加密卷' }).waitFor()
+    await desktop.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
+    await desktop.evaluate(() => {
+      const prev = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = async (cmd, a) => {
+        const r = await prev(cmd, a)
+        if (cmd === 'paired' && a.req.action === 'open') window.testSession = r.session
+        return r
+      }
+    })
+    await press('解锁并打开')
+    await press('版本历史')
+    await desktop.getByText('初始版本', { exact: true }).waitFor()
+    const active = await desktop.evaluate(() => window.testSession)
+    assert(active)
+    const sample = await driver.dispatch(
+      'libraries',
+      { action: 'create', kind: 'movie', name: '旅行影像' },
+      active,
+    )
+    const sourceVideo = path.join(tmp, '海边.mkv')
+    writeFileSync(sourceVideo, Buffer.from([26, 69, 223, 163, 1, 2, 3, 4]))
+    writeFileSync(path.join(tmp, '海边.zh.srt'), '1\n00:00:00,000 --> 00:00:10,000\nTEST\n')
+    await driver.dispatch('media_add', { title: '海边', path: sourceVideo, shelf: sample.id }, active)
+    await press('立即同步')
+    await desktop.getByText('更新媒体库', { exact: true }).waitFor()
+    await press('比较版本')
+    await desktop.getByText(/共 [1-9][0-9]* 项差异/).waitFor()
+    await desktop.screenshot({ path: '.build/verification/paired-history.png' })
+    await desktop.locator('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    await press('按需下载')
+    await desktop.getByText(/已选 0 个/).waitFor()
+    await desktop.locator('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    await press('锁定并返回')
+    await paired.waitFor()
+    await assert.rejects(driver.dispatch('libraries', { action: 'list' }, active), /切换/)
+    process.env.OMNI_TEST_ORIGIN = origin
+    const otherDevice = desktopDriver()
+    delete process.env.OMNI_TEST_ORIGIN
+    const second = await browser.newPage({ viewport: { width: 1260, height: 860 }, colorScheme: 'dark' })
+    second.setDefaultTimeout(15000)
+    try {
+      await otherDevice.attach(second, errors, pick, () => localCopy)
+      const hit = (name) => second.getByRole('button', { name, exact: true }).click()
+      await second.goto(origin)
+      await hit('自部署服务器')
+      await second.getByLabel('服务端地址').fill(origin)
+      await second.getByLabel('访问令牌').fill(token)
+      await hit('连接服务端')
+      await hit('配对试验')
+      await second.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
+      await second.getByLabel(/我同意在本机钥匙串/).check()
+      await hit('仅重建目录')
+      await second.locator('.location-card').filter({ hasText: '配对试验' }).click()
+      await second.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
+      await hit('解锁并打开')
+      await hit('按需下载')
+      const entries = second.locator('.pair-list label')
+      await entries.nth(1).waitFor()
+      assert.equal(await entries.filter({ hasText: '仅云端' }).count(), 2)
+      assert.equal(await second.locator('.pair-list input:checked').count(), 0)
+      await entries.filter({ hasText: '海边.mkv' }).click()
+      await second.screenshot({ path: '.build/verification/pair-download.png' })
+      await hit('确认下载')
+      await second.getByText(/下载完成，校验通过/).waitFor()
+      assert.equal(await entries.filter({ hasText: '可离线使用' }).count(), 1)
+      await entries.filter({ hasText: '海边.mkv' }).click()
+      await hit('移除本机下载')
+      await entries.filter({ hasText: '海边.mkv' }).filter({ hasText: '仅云端' }).waitFor()
+      await second.locator('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+      await hit('电影')
+      await hit('海边')
+      await hit('仅云端 · 下载此版本')
+      await second.getByRole('button', { name: '在 Omni 内播放', exact: true }).waitFor()
+      await hit('返回资源类型')
+      await hit('锁定并返回')
+      await second.getByRole('heading', { name: '选择媒体库' }).waitFor()
+      console.log(
+        'PASS new desktop recovery, no default selection, one download, evict and restore in detail',
+      )
+    } finally {
+      await second.close()
+      await otherDevice.close()
+    }
+    console.log(
+      'PASS paired desktop form, native encrypted disk, wrong password, Git timeline and locked exit',
+    )
+  }
   assert.deepEqual(errors, [])
   console.log(
     'PASS Web authentication, isolation, shared state, desktop Rust bridge, EPUB/PDF transfers, no-clobber, disconnect and logout',

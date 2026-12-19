@@ -3,7 +3,7 @@ import { translator } from './i18n'
 import { useState } from 'react'
 import { FolderInput, ArchiveRestore, FileUp, Undo2 } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
-import { api, open, save, confirm, size, type PanelProps, type Result, type Local } from './api'
+import { useLibrary, open, save, confirm, size, type PanelProps, type Result, type Local } from './api'
 import { Modal } from './ui'
 import { changeEdition } from './Detail'
 
@@ -18,6 +18,7 @@ export function DataPanel({
   path,
   panel,
 }: PanelProps & { kind: string; active: number; path?: string; panel: (s: string) => void }) {
+  const { api, library, location } = useLibrary()
   const t = translator(data.settings.locale)
   const [busy, wait] = useState(false),
     [error, fail] = useState(''),
@@ -72,7 +73,7 @@ export function DataPanel({
   }
   function restore(e: Local) {
     run(async () => {
-      await changeEdition(e, 'restore')
+      await changeEdition(api, e, 'restore')
       await refresh()
       notify('已恢复图书版本')
     })
@@ -179,7 +180,11 @@ export function DataPanel({
                 </button>
               ))}
               {!remote && (
-                <button onClick={() => run(() => invoke('local_file', { action: 'data', file: '' }))}>
+                <button
+                  onClick={() =>
+                    run(() => invoke('local_file', { action: 'data', file: '', library, location }))
+                  }
+                >
                   {t('打开数据目录')}
                 </button>
               )}

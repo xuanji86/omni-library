@@ -4,6 +4,17 @@ import * as dialog from '@tauri-apps/plugin-dialog'
 export const desktop = '__TAURI_INTERNALS__' in window
 export let remote: string | null = null
 let bearer = ''
+let space = 'primary'
+export async function cloudSpaces<T>(call: object): Promise<T> {
+  if (desktop) return server('spaces', { address: remote, call })
+  return (await request('spaces', JSON.stringify(call))).json()
+}
+export async function selectSpace(id: string) {
+  if (desktop) await server('select', { address: remote, space: id })
+  else if (id !== space) await stream('').catch(() => {})
+  space = id
+  forgetFiles()
+}
 const files = new Map<string, File>()
 let serial = 0
 export function picked(list: FileList) {
@@ -58,15 +69,16 @@ export async function initialize() {
 async function request(endpoint: string, body?: FormData | string, token = bearer) {
   const response = await fetch('/api/v1/' + endpoint, {
     method: body ? 'POST' : 'GET',
-    credentials: 'omit',
+    credentials: endpoint === 'stream' || endpoint === 'grant-file' ? 'same-origin' : 'omit',
     redirect: 'error',
     cache: 'no-store',
     headers: {
+      'x-omni-space': space,
       Authorization: 'Bearer ' + token,
       ...(typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}),
     },
     body,
-    signal: AbortSignal.timeout(body ? 300000 : 15000),
+    signal: AbortSignal.timeout(body instanceof FormData ? 3600000 : body ? 300000 : 15000),
   })
   if (!response.ok)
     throw Error((await response.json().catch(() => null))?.error || '请求失败 (' + response.status + ')')
@@ -80,20 +92,21 @@ export async function connect(address: string, token: string) {
   }
   if (location.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
     throw Error('远程访问需要 HTTPS')
-  if ((await (await request('info', undefined, token)).json()).service !== 'omni')
-    throw Error('不兼容的服务端')
+  const info = await (await request('info', undefined, token)).json()
+  if (info.service !== 'omni' || info.mediaApi !== 1) throw Error('不兼容的服务端')
   bearer = token
   remote = location.origin
 }
 export async function disconnect() {
   if (desktop) await server('disconnect')
+  if (!desktop) await stream('').catch(() => {})
   bearer = ''
   location.reload()
 }
 type Args = Record<string, unknown>
 async function transfer(kind: 'rpc' | 'upload' | 'download', op: string, args: Args, local?: string) {
   const call = { op, args }
-  if (desktop) return server(kind, { address: remote, call, local })
+  if (desktop) return server(kind, { address: remote, call, local, space })
   let body: FormData | string = JSON.stringify(call)
   if (kind === 'upload') {
     const file = files.get(local!)
@@ -103,43 +116,71 @@ async function transfer(kind: 'rpc' | 'upload' | 'download', op: string, args: A
     form.append('file', file)
     body = form
   }
-  const res = await request(kind, body)
-  if (kind !== 'download') return res.json()
+  if (kind !== 'download') return (await request(kind, body)).json()
+  const originSpace = space
+  const { ticket } = await (await request('grant-file', body)).json()
+  if (space !== originSpace || !/^[a-f0-9]{32}$/.test(ticket)) throw Error('请重新请求下载')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(await res.blob())
+  a.href = '/fetch/' + ticket + (space === 'primary' ? '' : '?space=' + space)
   a.download = basename(local!)
   a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
 export async function remoteCall(op: string, input: object) {
-  if (op === 'busy' || op === 'expand') {
-    if (desktop) return invoke('library', { op, args: input })
+  if (op === 'busy' || op === 'expand' || op === 'media_expand') {
+    if (desktop) return invoke('library', { op, args: input, location: 'remote' })
     if (op === 'expand') return (input as { paths: string[] }).paths.filter((p) => /\.(epub|pdf)$/i.test(p))
     return
   }
   const { path, ...args } = input as Args
   if (typeof path === 'string' && path) {
-    if (op === 'save_download' || op === 'preferences_export' || args.action === 'export') {
+    if (
+      op === 'save_download' ||
+      op === 'preferences_export' ||
+      args.action === 'export' ||
+      (op === 'index' && args.action === 'publish')
+    ) {
       await transfer(
         'download',
         op === 'save_download' ? 'ready' : op,
-        op === 'save_download' ? { token: args.token } : {},
+        op === 'save_download'
+          ? { token: args.token, library: args.library }
+          : op === 'index'
+            ? args
+            : { library: args.library },
         path,
       )
-      return op === 'mirrors' ? transfer('rpc', op, {}) : {}
+      return op === 'mirrors' ? transfer('rpc', op, { library: args.library }) : {}
     }
     return transfer('upload', op, args, path)
   }
   return transfer('rpc', op, args)
 }
-export async function remoteFile(action: string, file: string, template: string) {
+export async function remoteFile(action: string, file: string, template: string, library: string) {
   if (action === 'external') {
     const url = new URL(template.replace('{md5}', file))
     if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw Error('外部链接无效')
-    if (desktop) return invoke<void>('local_file', { action: 'remote_external', file, template })
+    if (desktop)
+      return invoke<void>('local_file', { action: 'remote_external', file, template, location: 'remote' })
     window.open(url.href, '_blank', 'noopener,noreferrer')
     return
   }
   const path = await save({ defaultPath: file })
-  if (path) await transfer('download', 'book', { file }, path)
+  if (path) await transfer('download', 'book', { file, library }, path)
+}
+
+export async function stream(id: string) {
+  await request('stream', JSON.stringify({ id }))
+  return '/play/' + id + (space === 'primary' ? '' : '?space=' + space)
+}
+export async function mediaFile(location: string, id: string, filename: string, reveal = false) {
+  if (!remote) return invoke('local_file', { action: reveal ? 'media_reveal' : 'media', file: id, location })
+  if (!desktop) {
+    const a = document.createElement('a')
+    a.href = await stream(id)
+    a.download = basename(filename)
+    a.click()
+    return
+  }
+  const path = await save({ defaultPath: filename })
+  if (path) await transfer('download', 'media', { id }, path)
 }

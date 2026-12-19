@@ -1,8 +1,10 @@
+import { createContext, useContext } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { remote, remoteCall, remoteFile } from './connection'
 export { open, save, confirm } from './connection'
 export type Fields = Record<string, string>
 export interface Local {
+  cloudOnly?: boolean
   id: number
   work: string
   language: string
@@ -145,12 +147,35 @@ export interface Result {
   issues?: string[]
   pathName?: string
 }
-export const api = <T = Result>(op: string, args: object = {}): Promise<T> =>
-  remote ? remoteCall(op, args) : invoke<T>('library', { op, args })
-export const fileAction = (action: 'open' | 'reveal' | 'external', file: string, template = '') =>
-  remote ? remoteFile(action, file, template) : invoke<void>('local_file', { action, file })
-export const coverUrl = (key: string, width = 320) =>
-  remote ? api<string>('thumbnail', { key, width }) : invoke<string>('thumbnail', { key, width })
+// A new ticket is issued for every entry, including a return to the
+// same folder. Async callbacks capture the ticket that created them.
+export const PlaceContext = createContext('')
+export const usePlace = () => useContext(PlaceContext)
+export const atPlace =
+  (location: string) =>
+  <T = Result>(op: string, args: object = {}): Promise<T> =>
+    remote ? remoteCall(op, args) : invoke<T>('library', { op, args, location })
+export const useApi = () => atPlace(usePlace())
+// Bind commands to a specific library at render time. Delayed callbacks retain
+// their original destination after navigation instead of consulting global state.
+export const Library = createContext('main')
+export function useLibrary() {
+  const library = useContext(Library)
+  const location = usePlace()
+  const api = atPlace(location)
+  return {
+    library,
+    location,
+    api: <T = Result>(op: string, args: object = {}) => api<T>(op, { ...args, library }),
+    fileAction: (action: 'open' | 'reveal' | 'external', file: string, template = '') =>
+      remote
+        ? remoteFile(action, file, template, library)
+        : invoke<void>('local_file', { action, file, template, library, location }),
+  }
+}
+export type Command = ReturnType<typeof atPlace>
+export const coverUrl = (location: string, key: string, width: number, library: string) =>
+  atPlace(location)<string>('cover', { key, width, library })
 export type PanelProps = {
   data: Snapshot
   refresh: (focus?: number) => Promise<void>

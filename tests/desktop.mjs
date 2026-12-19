@@ -21,18 +21,20 @@ export function desktopDriver() {
       resolve(n)
     }),
   )
-  function dispatch(op, args = {}) {
+  function dispatch(op, args = {}, location = null) {
     return new Promise((ok, fail) => {
       pending.push({ ok, fail })
-      helper.stdin.write(JSON.stringify([op, args]) + '\n')
+      helper.stdin.write(JSON.stringify([op, args, location]) + '\n')
     })
   }
 
   async function attach(p, errors, pick, save, updates) {
     await p.exposeFunction('invokeOmni', async (cmd, a) => {
+      if (cmd === 'locations' || cmd === 'paired') return dispatch(cmd, a)
       if (cmd === 'check_update') return updates?.check() ?? null
       if (cmd === 'install_update' && updates) return updates.install(a.version)
-      if (cmd === 'server') return dispatch(cmd, a)
+      if (['server', 'audio', 'private_area', 'video_plugin', 'jav_metadata'].includes(cmd))
+        return dispatch(cmd, a, a.location)
       // Browser request interception does not cover requests from the native backend.
       if (
         cmd === 'library' &&
@@ -43,8 +45,8 @@ export function desktopDriver() {
         errors.push('unexpected external operation ' + a.op)
         throw Error('Offline UI test')
       }
-      if (cmd === 'library') return dispatch(a.op, a.args)
-      if (cmd === 'thumbnail') return dispatch(cmd, a)
+      if (cmd === 'library') return dispatch(a.op, a.args, a.location)
+      if (cmd === 'thumbnail') return dispatch(cmd, a, a.location)
       if (cmd === 'plugin:dialog|open') return pick()
       if (cmd === 'plugin:dialog|save') return save()
       if (cmd === 'plugin:dialog|confirm') return true

@@ -5,6 +5,7 @@ COPY package*.json ./
 RUN npm ci
 COPY index.html tsconfig.json ./
 COPY src src
+COPY src-tauri/icons/128x128.png src-tauri/icons/128x128.png
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM rust:1.92-bookworm AS server

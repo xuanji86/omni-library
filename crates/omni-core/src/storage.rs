@@ -206,14 +206,19 @@ pub(crate) fn file_data(path: &Path) -> Result<Vec<u8>> {
     }
     Ok(fs::read(path)?)
 }
-pub fn encode_image(data: &[u8], width: u32) -> Result<Vec<u8>> {
+pub(crate) fn decode_image(data: &[u8]) -> Result<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(10000);
     limits.max_image_height = Some(10000);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let mut img = reader.decode()?;
+    Ok(reader.decode()?)
+}
+pub fn encode_image(data: &[u8], width: u32) -> Result<Vec<u8>> {
+    jpeg(decode_image(data)?, width)
+}
+pub(crate) fn jpeg(mut img: image::DynamicImage, width: u32) -> Result<Vec<u8>> {
     if img.width() > width || img.height() > width * 2 {
         img = img.thumbnail(width, width * 2);
     }
@@ -252,6 +257,9 @@ pub(crate) fn artwork(home: &Path, data: &[u8]) -> Result<Value> {
     Ok(json!(name))
 }
 pub fn expand(paths: &Value) -> Result<Value> {
+    expand_files(paths, None)
+}
+pub(crate) fn expand_files(paths: &Value, kind: Option<&str>) -> Result<Value> {
     let mut result = vec![];
     let mut pending = Vec::new();
     for p in paths.as_array().ok_or("未选择文件")? {
@@ -267,7 +275,13 @@ pub fn expand(paths: &Value) -> Result<Value> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_ascii_lowercase();
-        if (md.is_file() && ext == "pdf") || ((md.is_file() || md.is_dir()) && ext == "epub") {
+        let accepted = match kind {
+            Some(kind) => md.is_file() && crate::media::supported(kind, &ext),
+            None => {
+                (md.is_file() && ext == "pdf") || ((md.is_file() || md.is_dir()) && ext == "epub")
+            }
+        };
+        if accepted {
             result.push(p)
         } else if md.is_dir() {
             for child in fs::read_dir(p)? {
@@ -281,7 +295,12 @@ pub fn expand(paths: &Value) -> Result<Value> {
     result.sort();
     result.dedup();
     if result.is_empty() {
-        return Err("未找到可导入的 EPUB 或 PDF 文件".into());
+        return Err(if kind.is_some() {
+            "没有找到适合当前库的媒体文件"
+        } else {
+            "未找到可导入的 EPUB 或 PDF 文件"
+        }
+        .into());
     }
     Ok(json!(result))
 }

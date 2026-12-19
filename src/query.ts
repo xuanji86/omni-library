@@ -174,21 +174,22 @@ export function query(works: Work[], index: Index, shelf: Shelf, f: Filters) {
 }
 
 export type Layout = 'grid' | 'list' | 'compact'
-export type Row = { start: number; end: number; top: number; label: string; count: number }
+export type Row = { height?: number; start: number; end: number; top: number; label: string; count: number }
 
 export function gridPlan(
-  items: Work[],
+  items: (Pick<Work, 'series'> & { orientation?: string })[],
   grouped: boolean,
   width: number,
   layout: Layout,
   card: number,
   gap: number,
+  ratio = 1.5,
 ) {
   const grid = layout === 'grid',
     spacing = grid ? gap * 0.78 : 0
   const columns = grid ? Math.max(1, Math.floor((width + spacing) / (card + spacing))) : 1
   const tileWidth = (width + spacing) / columns - spacing
-  const tileHeight = grid ? Math.ceil(tileWidth * 1.5) + 65 : layout === 'list' ? 84 : 32
+  const tileHeight = grid ? Math.ceil(tileWidth * ratio) + 65 : layout === 'list' ? 84 : 32
   const gutter = grid ? gap : 2,
     header = grid ? 54 : 51
   const rows: Row[] = []
@@ -198,10 +199,25 @@ export function gridPlan(
     let limit = first + 1
     const series = grouped ? items[first].series : ''
     while (limit < items.length && (!grouped || items[limit].series === series)) limit++
-    for (let start = first; start < limit; start += columns) {
+    // Use the same span for layout and virtualization so a wide jacket
+    // never overflows into the next row or gets skipped on fast scrolling.
+    for (let start = first; start < limit;) {
+      let used = 0,
+        end = start,
+        height = 0
+      while (end < limit) {
+        const wide = grid && items[end].orientation === 'wide'
+        const span = wide ? Math.min(columns, 2) : 1
+        if (used + span > columns) break
+        const width = span * tileWidth + (span - 1) * spacing
+        height = Math.max(height, wide ? Math.ceil((width * 2) / 3) + 65 : tileHeight)
+        used += span
+        end++
+      }
       const label = start === first ? series : ''
-      rows.push({ start, end: Math.min(start + columns, limit), top: y, label, count: limit - first })
-      y += tileHeight + gutter + (label ? header : 0)
+      rows.push({ start, end, top: y, label, count: limit - first, height })
+      y += height + gutter + (label ? header : 0)
+      start = end
     }
     first = limit
   }

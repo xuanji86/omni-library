@@ -4,8 +4,11 @@ mod downloads;
 mod ebook;
 mod identity;
 mod importer;
+mod indexes;
 mod layout;
+pub mod locations;
 mod lookup;
+pub mod media;
 mod migration;
 mod mirror;
 mod packages;
@@ -24,7 +27,7 @@ use std::{
     io::{self, BufReader, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
 };
@@ -37,7 +40,7 @@ fn read_json(path: &Path) -> Result<Value> {
     )?))?)
 }
 
-fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
+pub fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
     use std::fmt::Write;
     let bytes = bytes.as_ref();
     let mut text = String::with_capacity(bytes.len() * 2);
@@ -100,14 +103,37 @@ fn languages(home: &Path) -> Result<Value> {
     read_json(&resources(home)?.join("Languages.json"))
 }
 
+/// Only the native password verifier changes this capability. Neither
+/// Web nor desktop requests may supply their own "unlocked" flag.
+#[derive(Clone, Default)]
+pub struct LibraryAccess(std::sync::Arc<AtomicU64>);
+impl LibraryAccess {
+    pub fn set_unlocked(&self, unlocked: bool) {
+        self.0
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                Some((n + 2) & !1 | u64::from(unlocked))
+            })
+            .unwrap();
+    }
+    pub fn epoch(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+    pub fn unlocked(&self) -> bool {
+        self.0.load(Ordering::SeqCst) & 1 == 1
+    }
+}
+
 /// Catalog switches, file publication and snapshots use one writer gate.
 /// Remote lookups have their own gate so they cannot stall local browsing.
 pub struct Runtime {
     pub home: PathBuf,
+    root: PathBuf,
+    books: Mutex<std::collections::HashMap<String, std::sync::Arc<Runtime>>>,
     legacy: PathBuf,
     library: Mutex<Option<downloads::Downloads>>,
     lookup: Mutex<()>,
     pub busy: AtomicBool,
+    pub access: LibraryAccess,
 }
 
 impl Runtime {
@@ -119,28 +145,215 @@ impl Runtime {
             builder.mode(0o700);
         }
         builder.recursive(true).create(&home)?;
+        let rt = Self::existing(home, legacy)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&rt.home, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(rt)
+    }
+    pub fn catalog_files(home: &Path) -> Result<Vec<(PathBuf, String, String)>> {
+        let mut result = vec![];
+        let books = home.join("Books");
+        for row in store::read_plan(&books)?["editions"]
+            .as_array()
+            .ok_or("版本清单无效")?
+        {
+            result.push((
+                paths::managed_path(&books, row)?,
+                row["sha256"].as_str().ok_or("无效版本")?.to_owned(),
+                format!(
+                    "{} · {}",
+                    row["work"].as_str().unwrap_or(""),
+                    row["language"].as_str().unwrap_or("")
+                ),
+            ));
+        }
+        Ok(result)
+    }
+    pub fn transferring(&self) -> bool {
+        self.library
+            .lock()
+            .map_or(true, |d| d.as_ref().is_some_and(|jobs| jobs.transferring()))
+            || self
+                .books
+                .lock()
+                .map_or(true, |kids| kids.values().any(|child| child.transferring()))
+    }
+    fn existing(home: PathBuf, legacy: PathBuf) -> Result<Self> {
         let home = home.canonicalize()?;
         let legacy = legacy.canonicalize().unwrap_or(legacy);
         require(
             !home.starts_with(&legacy) && !legacy.starts_with(&home),
             "书库位置冲突",
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&home, fs::Permissions::from_mode(0o700))?;
-        }
         Ok(Self {
+            root: home.clone(),
+            books: Mutex::default(),
             home,
             legacy,
             library: Mutex::new(None),
             lookup: Mutex::new(()),
             busy: AtomicBool::new(false),
+            access: LibraryAccess::default(),
         })
     }
 
+    // The target is carried on every request. Two browser tabs never share
+    // an active-library pointer, including during an upload or a late save.
+    pub fn book(&self, id: &str) -> Result<Option<std::sync::Arc<Self>>> {
+        self.check_library(id)?;
+        if id == "main" {
+            return Ok(None);
+        }
+        require(self.home == self.root && media::valid_id(id), "无效书库")?;
+        let mut children = self.books.lock().map_err(|_| "书库状态异常")?;
+        if let Some(child) = children.get(id) {
+            return Ok(Some(child.clone()));
+        }
+        media::require_book(&self.home, id)?;
+        let base = self.home.join("Libraries");
+        paths::check_link(&base)?;
+        let home = base.join(id);
+        paths::check_link(&home)?;
+        let mut child = Self::new(home, self.legacy.clone())?;
+        child.root = self.home.clone();
+        child.access = self.access.clone();
+        let child = std::sync::Arc::new(child);
+        children.insert(id.to_owned(), child.clone());
+        Ok(Some(child))
+    }
+
+    fn check_library(&self, id: &str) -> Result<()> {
+        if self.access.unlocked() {
+            return Ok(());
+        }
+        let file = self.root.join("media.sqlite");
+        if !file.try_exists()? {
+            return Ok(());
+        }
+        paths::check_link(&file)?;
+        let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='hidden_libraries')",
+            [],
+            |r| r.get(0),
+        )?;
+        if exists {
+            media::ensure_visible(self, &db, id)?;
+        }
+        Ok(())
+    }
+    fn check_book(&self) -> Result<()> {
+        let id = if self.home == self.root {
+            "main"
+        } else {
+            self.home
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or("无效书库")?
+        };
+        self.check_library(id)
+    }
     pub fn request(&self, op: &str, args: Value) -> Result<Value> {
-        require(args.is_object(), "请求参数无效")?;
+        let generation = self.access.0.load(Ordering::SeqCst);
+        let mut result = self.dispatch(op, args)?;
+        if op == "libraries" && self.home.join(".paired").is_file() {
+            for item in result["items"].as_array_mut().into_iter().flatten() {
+                for a in item["assets"].as_array_mut().into_iter().flatten() {
+                    if a["managed"] == true {
+                        let name = format!(
+                            "{}.{}",
+                            a["sha"].as_str().unwrap_or_default(),
+                            a["ext"].as_str().unwrap_or_default()
+                        );
+                        a["cloudOnly"] = Value::Bool(!self.home.join("Media").join(name).is_file());
+                    }
+                }
+            }
+        }
+        // A response from a slow, previously unlocked request must never
+        // repopulate the locked UI, even if the user has unlocked again.
+        if generation & 1 == 1 && self.access.0.load(Ordering::SeqCst) != generation {
+            return Err("媒体库已重新锁定".into());
+        }
+        Ok(result)
+    }
+    fn dispatch(&self, op: &str, mut args: Value) -> Result<Value> {
+        if op == "cover"
+            && args["library"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("media:"))
+        {
+            let id = &media::arg(&args, "library")?[6..];
+            media::check_cover(self, id, media::arg(&args, "key")?)?;
+            args.as_object_mut().unwrap().remove("library");
+        } else if op == "art" && args["shelf"].is_string() && args.get("library").is_none() {
+            self.check_library(media::arg(&args, "shelf")?)?;
+        } else if args.get("library").is_none()
+            && !matches!(
+                op,
+                "busy" | "expand" | "libraries" | "media" | "media_expand" | "media_add" | "index"
+            )
+        {
+            self.check_book()?;
+        }
+
+        let map = args.as_object_mut().ok_or("请求参数无效")?;
+        if let Some(id) = map.remove("library") {
+            let id = id.as_str().ok_or("无效书库")?;
+            if !matches!(op, "busy" | "expand") {
+                if let Some(child) = self.book(id)? {
+                    require(
+                        !matches!(
+                            op,
+                            "media"
+                                | "libraries"
+                                | "index"
+                                | "media_add"
+                                | "media_expand"
+                                | "inspect_legacy"
+                                | "import_legacy"
+                        ),
+                        "无效书库操作",
+                    )?;
+                    // No secondary library can overwrite the primary Keychain session.
+                    if op == "provider" && (args["remember"] == true || args["action"] == "restore")
+                    {
+                        return Err("独立书库仅支持当前会话登录".into());
+                    }
+                    let mut value = child.request(op, args)?;
+                    if op == "provider" && value.is_object() {
+                        value["canRemember"] = serde_json::json!(false)
+                    }
+                    return Ok(value);
+                }
+            }
+        }
+        match op {
+            "libraries" => return media::libraries(self, &args),
+            "media" => return media::dispatch(self, &args),
+            "media_expand" => {
+                return storage::expand_files(&args["paths"], Some(media::arg(&args, "kind")?))
+            }
+            "media_add" => return media::import(self, &args),
+            "index" => return indexes::dispatch(self, &args),
+            "cover" => {
+                if !self.access.unlocked() && self.root == self.home {
+                    media::check_shared_art(self, media::arg(&args, "key")?)?;
+                }
+                return Ok(Value::String(storage::thumbnail(
+                    &self.home,
+                    args["key"].as_str().ok_or("封面无效")?,
+                    args["width"]
+                        .as_u64()
+                        .filter(|w| *w <= 1440)
+                        .ok_or("尺寸无效")? as u32,
+                )?));
+            }
+            _ => {}
+        }
         let root = &self.home;
         match op {
             "busy" => {
@@ -257,7 +470,7 @@ impl Runtime {
             path.parent().ok_or("路径无效")?
         }
         .canonicalize()?;
-        if real.starts_with(&self.home) || real.starts_with(&self.legacy) {
+        if real.starts_with(&self.root) || real.starts_with(&self.legacy) {
             return Err("请选择书库数据目录以外的位置".into());
         }
         Ok(())
@@ -310,6 +523,7 @@ fn legacy_digest(mut data: Value) -> String {
 impl Runtime {
     /// A remote client can only retrieve an active edition by its recorded key.
     pub fn edition(&self, key: &str) -> Result<fs::File> {
+        self.check_book()?;
         let _gate = self.library.lock().map_err(|_| "服务状态异常")?;
         let books = self.home.join("Books");
         let plan = store::read_plan(&books)?;

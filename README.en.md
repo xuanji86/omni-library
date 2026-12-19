@@ -33,6 +33,15 @@ Drop an EPUB or PDF into the library, confirm the title and language, then add i
 | Keep multiple editions | Review duplicates, keep distinct languages and revisions, and recover files from Library Trash |
 | Switch devices | Connect to the same server and refresh to see the latest favorites and reading status |
 
+## New in 0.4
+
+Choose a local library or a self-hosted server, then browse books, movies, shows, music, audiobooks, comics or subscription indexes. Collections retain their own favorites, progress and download settings.
+
+- **Ordinary server libraries** support web browsing and editing. Back up your server data and upgrade the server, web assets and desktop client together. Existing server data opens as the first library.
+- **Encrypted pairing on macOS** uses a separate encrypted volume and embedded Git. Pairing requires confirmation and includes hidden items and referenced originals. Restore the catalog first and choose files to download. Keep the password and independent copies of your files. The web app lists only the paired library name and status.
+- **Video metadata on macOS** includes cast profiles, multiple sources and alternate covers. Automatic lookup can send recognized catalog codes to external providers. Uncheck the option before importing to opt out. Ordinary titles and cast names are queried on request. The in-app video component is optional.
+- Upgrades retain production data from 0.3.3. The preview stays separate. No automatic merge or upload occurs. Hiding a regular collection only restricts access inside the app.
+
 ## Downloads
 
 Download an installer directly below or open the [latest release](https://github.com/xuanji86/omni-library/releases/latest) for notes and all files.
@@ -142,7 +151,7 @@ npm run build
 cargo build --locked --release -p omni-server
 ```
 
-The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.3.3`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
+The [workflow](.github/workflows/build.yml) runs on main pushes, version tags, pull requests and manual dispatch. Main and version tag pushes publish multi-architecture images to a private GHCR package. A tag matching the app version (such as `v0.4.0`) automatically publishes the installers, Web archive and SHA-256 checksums once all checks and builds pass.
 
 Only the tag release job uses signing secrets. Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in Actions Secrets and retain an offline backup. Clients embed the public key. Replacing it prevents previous clients from verifying future packages. Each release includes a `latest.json` manifest with per-platform URLs and signatures.
 

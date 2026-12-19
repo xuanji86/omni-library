@@ -138,3 +138,29 @@ test('virtual rows account for every result, retain header height and jump direc
       }
   }
 })
+
+test('landscape grid packs mixed spans without overlap or losing items', () => {
+  const many = Array.from({ length: 103 }, (_, i) => ({
+    series: 's' + Math.floor(i / 12),
+    orientation: i % 3 ? 'wide' : 'poster',
+  }))
+  for (const width of [130, 330, 583, 800, 1210]) {
+    const plan = gridPlan(many, true, width, 'grid', 144, 24)
+    let index = 0,
+      y = 0
+    for (const row of plan.rows) {
+      assert.equal(row.top, y)
+      assert.equal(row.start, index)
+      const part = many.slice(row.start, row.end)
+      assert(
+        part.reduce((v, w) => v + (w.orientation === 'wide' ? Math.min(2, plan.columns) : 1), 0) <=
+          plan.columns,
+      )
+      assert(row.height >= 65)
+      index = row.end
+      y += row.height + (row.label ? plan.header : 0) + 24
+    }
+    assert.equal(index, many.length)
+    assert.equal(y - 24, plan.height)
+  }
+})

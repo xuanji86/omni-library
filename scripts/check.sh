@@ -10,3 +10,4 @@ cargo test --workspace --locked --release -- --nocapture
 node tests/ui.mjs
 cargo build --release --locked -p omni-server
 node tests/web.mjs
+node tests/media.mjs

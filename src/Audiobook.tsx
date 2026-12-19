@@ -1,0 +1,240 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useNativeAudio } from './NativeAudio'
+import { CirclePlay, SkipBack, SkipForward, Volume2 } from 'lucide-react'
+import { useApi, size } from './api'
+import { desktop, stream } from './connection'
+import type { Asset, Item } from './Hub'
+
+// Persist in event order even across a quick close and reopen of the inspector.
+let writes = Promise.resolve()
+let grants = Promise.resolve()
+const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+type Props = {
+  book: Item
+  file: Asset
+  t: (key: string) => string
+  select: (id: string) => void
+  change: (id: string, position: number, next?: string, finished?: boolean) => void
+  notify: (text: string) => void
+}
+
+export function Audiobook({ book, file, t, select, change, notify }: Props) {
+  const api = useApi()
+  const native = useNativeAudio(t)
+  const player = useRef<HTMLAudioElement>(null)
+  const running = useRef<Asset | undefined>(undefined)
+  const generation = useRef(0)
+  const lastPosition = useRef(-1)
+  const [active, activate] = useState(false)
+  const [error, fail] = useState('')
+  const chapters = book.assets.filter((a, i, files) => i === 0 || a.chapter !== files[i - 1].chapter)
+  const index = chapters.findIndex((c) => c.chapter === file.chapter)
+  const versions = book.assets.filter((a) => a.chapter === file.chapter)
+  const list = useRef<HTMLDivElement>(null)
+  const [filter, search] = useState('')
+  const visible = chapters.filter((c) =>
+    [c.chapterNumber, c.chapterTitle].join(' ').toLowerCase().includes(filter.toLowerCase().trim()),
+  )
+  useLayoutEffect(() => {
+    const el = list.current?.querySelector<HTMLButtonElement>('[aria-current=step]')
+    if (el && list.current) {
+      const box = list.current.getBoundingClientRect()
+      const row = el.getBoundingClientRect()
+      if (row.bottom > box.bottom || row.top < box.top)
+        list.current.scrollTop += row.top - box.top - box.height / 2 + row.height / 2
+    }
+  }, [file.chapter, filter])
+
+  function save(a: Asset, second: number, next?: string, finished = false) {
+    if (!Number.isFinite(second)) return
+    const position = Math.max(0, Math.floor(second))
+    if (lastPosition.current === position && !next && !finished) return
+    lastPosition.current = position
+    change(a.id, position, next, finished)
+    writes = writes
+      .then(async () => {
+        await api('media', { action: 'progress', shelf: book.library, id: a.id, position, next, finished })
+      })
+      .catch((e) => notify(String(e)))
+  }
+  function snapshot() {
+    const el = player.current
+    if (el && running.current && el.readyState > 0 && !el.ended && !el.seeking)
+      save(running.current, el.currentTime)
+  }
+  useLayoutEffect(() => {
+    const el = player.current!
+    window.addEventListener('pagehide', snapshot)
+    return () => {
+      window.removeEventListener('pagehide', snapshot)
+      snapshot()
+      generation.current++
+      running.current = undefined
+      el?.pause()
+      el?.removeAttribute('src')
+      el?.load()
+    }
+  }, [])
+
+  // Keep one audio element alive for the entire book so the user's playback
+  // gesture carries across chapters. Ignore stale grants after a rapid switch.
+  function start(a: Asset, offset = a.position, automatic = false) {
+    const el = player.current!
+    const ticket = ++generation.current
+    if (!automatic) snapshot()
+    running.current = undefined
+    el?.pause()
+    lastPosition.current = -1
+    select(a.id)
+    activate(true)
+    fail('')
+    function failed() {
+      if (ticket !== generation.current) return
+      running.current = undefined
+      fail(t('章节无法播放，请检查文件位置或音频格式。'))
+      activate(false)
+    }
+    function ended() {
+      if (ticket !== generation.current) return
+      running.current = undefined
+      const i = chapters.findIndex((c) => c.chapter === a.chapter)
+      const following = chapters[i + 1]
+      save(a, 0, following?.id, !following)
+      if (following) start(following, 0, true)
+      else activate(false)
+    }
+    function load(url: string) {
+      if (ticket !== generation.current) return
+      el.onloadedmetadata = () => {
+        if (ticket !== generation.current) return
+        if (offset > 0 && offset < el.duration) el.currentTime = offset
+        running.current = a
+      }
+      el.onplaying = () => {
+        if (ticket === generation.current && running.current === a) save(a, el.currentTime)
+      }
+      el.onerror = failed
+      el.onended = () => {
+        if (el.ended && running.current === a) ended()
+      }
+      el.src = url
+      void el.play().catch(() => {
+        if (ticket === generation.current && !el.error) fail(t('请点击播放控件继续收听。'))
+      })
+    }
+    if (desktop) {
+      native.start(a, offset, (value) => save(a, value), ended, failed)
+      lastPosition.current = -1
+    } else {
+      grants = grants
+        .then(async () => {
+          if (ticket === generation.current) load(await stream(a.id))
+        })
+        .catch((e) => {
+          if (ticket === generation.current) {
+            fail(String(e))
+            activate(false)
+          }
+        })
+    }
+  }
+  const play = () => (book.finished ? start(chapters[0], 0) : start(file))
+  return (
+    <section className="ab-book">
+      <div className="ab-player">
+        <small>
+          {t('当前章节')} · {index + 1} / {chapters.length}
+        </small>
+        <h3>{file.chapterTitle}</h3>
+        {versions.length > 1 && (
+          <select
+            aria-label={t('本章版本')}
+            value={file.id}
+            onChange={(e) => start(versions.find((a) => a.id === e.target.value)!)}
+          >
+            {versions.map((a, i) => (
+              <option key={a.id} value={a.id}>
+                {a.label || 'v' + (i + 1)} · {a.ext.toUpperCase()} · {size(a.bytes)}
+              </option>
+            ))}
+          </select>
+        )}
+        <div className="line">
+          <button
+            title={t('上一章')}
+            aria-label={t('上一章')}
+            disabled={index <= 0}
+            onClick={() => start(chapters[index - 1])}
+          >
+            <SkipBack />
+          </button>
+          {desktop ? (
+            native.controls
+          ) : (
+            <audio
+              ref={player}
+              style={{ display: active ? 'block' : 'none' }}
+              controls
+              preload="metadata"
+              onPause={snapshot}
+              onSeeked={snapshot}
+              onTimeUpdate={(e) => {
+                if (Math.abs(e.currentTarget.currentTime - lastPosition.current) >= 5) snapshot()
+              }}
+            />
+          )}
+          {!active && (
+            <button className="primary grow" onClick={play}>
+              <CirclePlay />
+              {book.finished
+                ? t('从头再听')
+                : file.position
+                  ? t('继续收听') + ' · ' + clock(file.position)
+                  : t('开始收听')}
+            </button>
+          )}
+          <button
+            title={t('下一章')}
+            aria-label={t('下一章')}
+            disabled={index + 1 >= chapters.length}
+            onClick={() => start(chapters[index + 1])}
+          >
+            <SkipForward />
+          </button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </div>
+      <div className="between ab-head">
+        <b>
+          {t('章节列表')} · {chapters.length}
+        </b>
+        <input
+          type="search"
+          placeholder={t('搜索章节')}
+          aria-label={t('搜索章节')}
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+        />
+      </div>
+      <div className="ab-chapters" ref={list}>
+        {visible.map((c) => (
+          <button
+            key={c.chapter}
+            className="mh-track"
+            aria-current={c.chapter === file.chapter ? 'step' : undefined}
+            onClick={() => start(c.chapter === file.chapter ? file : c)}
+          >
+            <span>{String(c.chapterNumber).padStart(2, '0')}</span>
+            <b>{c.chapterTitle}</b>
+            {c.chapter === file.chapter ? (
+              <Volume2 />
+            ) : c.position > 0 ? (
+              <small>{clock(c.position)}</small>
+            ) : null}
+          </button>
+        ))}
+        {!visible.length && <p>{t('没有匹配结果')}</p>}
+      </div>
+    </section>
+  )
+}

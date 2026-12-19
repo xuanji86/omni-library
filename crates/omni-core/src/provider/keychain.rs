@@ -17,10 +17,27 @@ use security_framework_sys::{
 };
 
 const SERVICE: &str = "org.omnilibrary.desktop.eapi";
-const ACCOUNT: &str = "session-v1";
+// The original location keeps its existing keychain account. Secondary
+// libraries must never delete or replace that entry, even on logout.
+fn account(home: &std::path::Path) -> String {
+    // A removable drive can vanish between validation and a keychain call.
+    // Missing markers must never redirect that call to the original account.
+    let primary = std::env::var_os("HOME").map(|h| {
+        std::path::PathBuf::from(h).join("Library/Application Support/org.omnilibrary.desktop")
+    });
+    if primary.as_deref() != Some(home) {
+        use sha2::{Digest, Sha256};
+        format!(
+            "session-{}",
+            crate::hex_digest(Sha256::digest(home.as_os_str().as_encoded_bytes()))
+        )
+    } else {
+        "session-v1".to_owned()
+    }
+}
 
-pub(super) fn read() -> Result<Session> {
-    let raw = get_generic_password(SERVICE, ACCOUNT).map_err(|e| {
+pub(super) fn read(home: &std::path::Path) -> Result<Session> {
+    let raw = get_generic_password(SERVICE, &account(home)).map_err(|e| {
         if e.code() == errSecItemNotFound {
             "未找到当前域名的已保存会话"
         } else {
@@ -31,8 +48,8 @@ pub(super) fn read() -> Result<Session> {
     serde_json::from_slice(&raw).map_err(|_| "钥匙串记录无效".into())
 }
 
-pub(super) fn delete() -> Result<()> {
-    match delete_generic_password(SERVICE, ACCOUNT) {
+pub(super) fn delete(home: &std::path::Path) -> Result<()> {
+    match delete_generic_password(SERVICE, &account(home)) {
         Ok(()) => Ok(()),
         Err(e) if e.code() == errSecItemNotFound => Ok(()),
         Err(e) => Err(format!("无法访问系统钥匙串（{}）", e.code()).into()),
@@ -45,7 +62,7 @@ extern "C" {
     static kSecAttrAccessible: CFStringRef;
 }
 
-pub(super) fn save(session: &Session) -> Result<()> {
+pub(super) fn save(home: &std::path::Path, session: &Session) -> Result<()> {
     let data = CFData::from_buffer(&serde_json::to_vec(session)?);
     // SAFETY: the keys are static Security framework CFStrings. The dictionaries
     // retain each value and outlive the corresponding synchronous SecItem call.
@@ -54,7 +71,10 @@ pub(super) fn save(session: &Session) -> Result<()> {
         let mut query = vec![
             (cf(kSecClass), cf(kSecClassGenericPassword).into_CFType()),
             (cf(kSecAttrService), CFString::from(SERVICE).into_CFType()),
-            (cf(kSecAttrAccount), CFString::from(ACCOUNT).into_CFType()),
+            (
+                cf(kSecAttrAccount),
+                CFString::from(account(home).as_str()).into_CFType(),
+            ),
         ];
         let value = (cf(kSecValueData), data.into_CFType());
         let existing = CFDictionary::from_CFType_pairs(&query);

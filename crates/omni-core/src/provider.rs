@@ -315,13 +315,13 @@ impl Provider {
         let mut stage = tempfile::NamedTempFile::new_in(folder)?;
         stage.write_all(session.host.as_bytes())?;
         stage.persist(&self.marker)?;
-        keychain::save(session)
+        keychain::save(&self.home, session)
     }
 
     fn forget(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
         if self.marker.exists() {
-            keychain::delete()?;
+            keychain::delete(&self.home)?;
             std::fs::remove_file(&self.marker)?;
         }
         Ok(())
@@ -345,7 +345,7 @@ impl Provider {
         let session = if restore {
             #[cfg(target_os = "macos")]
             {
-                keychain::read()?
+                keychain::read(&self.home)?
             }
             #[cfg(not(target_os = "macos"))]
             {

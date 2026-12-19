@@ -1,3 +1,4 @@
+import { LockKeyhole } from 'lucide-react'
 import { Server as ServerIcon, RefreshCw as RefreshIcon } from 'lucide-react'
 import { remote } from './connection'
 import { translator } from './i18n'
@@ -51,6 +52,9 @@ import type { Filters, Layout, YearRange } from './query'
 import './browser.css'
 
 type Props = {
+  locationName: string
+  bookName: string
+  lock?: () => void
   data: Snapshot
   selected: number | null
   select: (id: number | null) => void
@@ -734,7 +738,9 @@ export function Browser(p: Props) {
             <House />
           </button>
         </div>
-        <strong data-tauri-drag-region>Omni Library</strong>
+        <strong data-tauri-drag-region className="place-path" title={p.locationName + ' · ' + p.bookName}>
+          {p.locationName}　/　{t(p.bookName)}
+        </strong>
         <button title={t('书库连接')} aria-label={t('书库连接')} onClick={() => display('connection')}>
           <ServerIcon />
           {remote && t('服务端')}
@@ -797,6 +803,7 @@ export function Browser(p: Props) {
             </button>
             {menu === 'manage' && (
               <div className="ob-menu">
+                <button onClick={() => display('hub')}>{t('管理书库与索引…')}</button>
                 <button onClick={() => display('manual')}>{t('手动导入…')}</button>
                 <button onClick={() => display('folder')}>{t('导入文件夹…')}</button>
                 <button disabled={!result.rows.length} onClick={() => display('batch')}>
@@ -849,6 +856,22 @@ export function Browser(p: Props) {
         <>
           <button className="ob-backdrop" onClick={() => showSide(false)} aria-label={t('收起边栏')} />
           <aside className="ob-sidebar">
+            <button
+              className="ob-shelf hub-entry"
+              title={t('打开媒体库')}
+              aria-label={t('媒体库')}
+              onClick={() => display('hub')}
+            >
+              <LibraryBig />
+              <span>{t('媒体库')}</span>
+              <em>›</em>
+            </button>
+            {p.lock && (
+              <button className="ob-shelf" onClick={p.lock}>
+                <LockKeyhole />
+                {t('立即锁定')}
+              </button>
+            )}
             <h4>{t('书架')}</h4>
             {shelves.map(([id, Icon]) => (
               <button

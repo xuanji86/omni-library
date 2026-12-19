@@ -68,3 +68,7 @@
 !/docs/catalog/books.csv
 !/docs/catalog/blank.omnicatalog
 !/docs/catalog/make_catalog.py
+!/tests/media.mjs
+!/tests/fixtures/sample.omniindex
+
+!/src-tauri/src/surface.m

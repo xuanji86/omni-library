@@ -1,3 +1,4 @@
+import { CloudFile } from './Pairing'
 import { remote } from './connection'
 import { translator, english } from './i18n'
 import { useEffect, useState } from 'react'
@@ -17,10 +18,9 @@ import {
   X,
 } from 'lucide-react'
 import {
-  api,
+  useLibrary,
   confirm,
   fields,
-  fileAction,
   size,
   type DownloadRequest,
   type Local,
@@ -47,7 +47,7 @@ type Props = PanelProps & {
   mark: (kind: string, item: string, value: string) => void
   busy: boolean
 }
-export function changeEdition(e: Local, manage: string) {
+export function changeEdition(api: import('./api').Command, e: Local, manage: string) {
   return api('manage', { manage, sourceID: e.id, editionFile: e.file, sha: e.sha256, trashID: e.trashID })
 }
 const blocked = (f: Edition) =>
@@ -70,6 +70,7 @@ export function Inspector({
   refresh,
   busy,
 }: Props) {
+  const { api, fileAction } = useLibrary()
   const p = data.settings,
     t = translator(p.locale)
   const [code, language] = useState(codeOf(w, p.locale)),
@@ -135,7 +136,7 @@ export function Inspector({
       return
     setSaving(true)
     try {
-      await changeEdition(e, action)
+      await changeEdition(api, e, action)
       await refresh()
     } catch (e) {
       notify(String(e))
@@ -263,11 +264,15 @@ export function Inspector({
                     {size(e.size)} · {(e.sourceMD5 || e.sha256).slice(0, 8)}
                   </small>
                 </div>
-                <button title={e.file} onClick={() => handleFile('open', e.file)}>
-                  <BookOpen />
-                  {t(remote ? '下载到设备' : '打开阅读')}
-                </button>
-                {!remote && (
+                {e.cloudOnly ? (
+                  <CloudFile sha={e.sha256} refresh={refresh} />
+                ) : (
+                  <button title={e.file} onClick={() => handleFile('open', e.file)}>
+                    <BookOpen />
+                    {t(remote ? '下载到设备' : '打开阅读')}
+                  </button>
+                )}
+                {!remote && !e.cloudOnly && (
                   <button title={t('在文件夹中显示')} onClick={() => handleFile('reveal', e.file)}>
                     <Folder />
                   </button>

@@ -1,3 +1,5 @@
+import { LocalSettings } from './Private'
+import { macPlayer } from './Cinema'
 import { UpdateSettings, type useUpdates } from './Updates'
 import { desktop, remote } from './connection'
 import { translator } from './i18n'
@@ -15,7 +17,7 @@ import {
   User,
   Settings2,
 } from 'lucide-react'
-import { api, confirm, open, save, type PanelProps, type Settings } from './api'
+import { useLibrary, confirm, open, save, type PanelProps, type Settings } from './api'
 import { Modal } from './ui'
 import { ProviderPanel } from './DownloadsSources'
 import { indexWorks, sortNames } from './query'
@@ -39,12 +41,15 @@ export function Preferences({
   refresh,
   notify,
   updates,
+  downloading,
   initialPage = '首页',
 }: PanelProps & {
   updates: ReturnType<typeof useUpdates>
+  downloading: boolean
   panel: (name: string) => void
   initialPage?: '首页' | 'Z-Library'
 }) {
+  const { api } = useLibrary()
   const t = translator(data.settings.locale)
   const [page, select] = useState<string>(initialPage)
   const [provider, setProvider] = useState({ busy: false, dirty: false })
@@ -303,6 +308,14 @@ export function Preferences({
           )}
           {page === '配置' && (
             <>
+              {macPlayer && !remote && (
+                <LocalSettings
+                  t={t}
+                  dirty={!!changed.length || provider.dirty}
+                  downloading={downloading}
+                  onUnlock={() => panel('hub')}
+                />
+              )}
               {desktop && (
                 <UpdateSettings
                   updates={updates}

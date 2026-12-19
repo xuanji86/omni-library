@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
-import { api, confirm, open, save, size } from './api'
+import { useLibrary, confirm, open, save, size } from './api'
 import type { PanelProps, Settings } from './api'
 import type { Hit } from './DownloadsQueue'
 
@@ -71,6 +71,7 @@ export function SourceSettings({
   close,
   openAccount,
 }: PanelProps & { openAccount: () => void }) {
+  const { api } = useLibrary()
   const t = translator(data.settings.locale)
   const { directory, format, mirror, parallel, timeout, autoCollect, external } = data.settings
   const [draft, edit] = useState({ directory, format, mirror, parallel, timeout, autoCollect, external })
@@ -400,6 +401,7 @@ type AccountProps = {
   onState?: (state: { busy: boolean; dirty: boolean }) => void
 }
 export function ProviderPanel({ t, query, format, onDownload, close, onState }: AccountProps) {
+  const { api } = useLibrary()
   const [account, setAccount] = useState<Account>()
   const [host, setHost] = useState('')
   const [enabled, setEnabled] = useState(false)

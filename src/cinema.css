@@ -1,0 +1,244 @@
+.component-panel {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--control);
+  line-height: 1.5;
+}
+.component-panel p {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 6px 0;
+}
+.component-panel label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+}
+dialog.cinema {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+dialog.cinema[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #101010;
+  color: #ededed;
+  color-scheme: dark;
+  --control: #ffffff17;
+  --sub: #bebebe;
+}
+.cinema-head {
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.cinema-head strong {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.cinema-head small,
+.cinema-controls small {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cinema-frame {
+  background: #000;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+.cinema-controls {
+  padding: 10px 24px 16px;
+}
+.cinema-controls .line {
+  gap: 10px;
+  margin: 7px 0;
+  display: flex;
+  align-items: center;
+}
+.cinema-controls input[type='range'] {
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  width: 90px;
+  accent-color: #e4e4e4;
+}
+.cinema-controls > .line:first-child input {
+  flex: 1;
+}
+.cinema-controls select {
+  max-width: 150px;
+}
+.cinema-controls .grow {
+  flex: 1;
+}
+.lock-auth {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+}
+.lock-auth input {
+  padding: 10px;
+}
+.component-panel + h3 {
+  margin-top: 18px;
+}
+.cinema-head,
+.cinema-controls {
+  background: #19191a;
+  border-color: #ffffff15;
+}
+.cinema-head {
+  border-bottom: 1px solid #ffffff14;
+}
+.cinema-head small {
+  border-radius: 6px;
+  background: #ffffff0c;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  color: #b9b9bc;
+  padding: 5px 9px;
+}
+.cinema-frame:focus {
+  outline: none;
+}
+.cinema-controls {
+  border-top: 1px solid #ffffff12;
+  padding: 7px 24px 10px;
+}
+.cinema-controls small {
+  color: #c2c2c4;
+  font-size: 12px;
+}
+.cinema-controls > .line:first-child input {
+  accent-color: #ed664c;
+}
+.cinema-controls button,
+.cinema-head button {
+  border-radius: 9px;
+  color: #eee;
+  background: transparent;
+  min-height: 32px;
+  padding: 6px 8px;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.cinema button:hover,
+.cinema button[aria-expanded='true'] {
+  background: #ffffff19;
+}
+.cinema .transport {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+}
+.cinema .transport .line {
+  gap: 5px;
+  margin: 0;
+}
+.cinema .transport-play {
+  justify-content: center;
+}
+.cinema .transport .transport-primary {
+  background: #f7f7f7;
+  color: #171717;
+  border-radius: 50%;
+  width: 42px;
+  height: 42px;
+  justify-content: center;
+  margin-inline: 8px;
+}
+.transport-primary svg {
+  fill: currentColor;
+  width: 18px;
+  height: 18px;
+}
+.cinema .transport-tools {
+  justify-content: end;
+  min-width: 0;
+}
+.cinema .transport-tools select {
+  max-width: clamp(86px, 10vw, 165px);
+  min-width: 54px;
+  font-size: 12px;
+  background: #ffffff10;
+  color: #eee;
+  min-height: 30px;
+  border: 0;
+  border-radius: 7px;
+}
+.cinema .sub-track {
+  min-width: 0;
+}
+.cinema .sub-track svg {
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+.cinema .sound small {
+  min-width: 42px;
+}
+.cinema .sub-sync {
+  justify-content: center;
+  font-size: 12px;
+  color: #ccc;
+}
+.cinema .sub-sync strong {
+  min-width: 50px;
+  text-align: center;
+  color: white;
+  font-variant-numeric: tabular-nums;
+}
+.cinema .video-notice {
+  display: block;
+  margin: 0 auto;
+  color: #ffd1ac;
+}
+.actor-bio aside {
+  display: grid;
+  gap: 5px;
+}
+@media (max-width: 1080px) {
+  .cinema .transport {
+    grid-template-columns: auto auto 1fr;
+  }
+  .cinema .sound small,
+  .cinema .sub-track svg {
+    display: none;
+  }
+  .cinema .sound input[type='range'] {
+    width: 65px;
+  }
+}
+@media (max-width: 785px) {
+  .cinema .transport {
+    grid-template-columns: auto 1fr;
+  }
+  .cinema .transport-tools {
+    grid-column: 1/-1;
+    justify-content: center;
+  }
+  .cinema-head small {
+    display: none;
+  }
+  .cinema .transport-tools select {
+    max-width: 24vw;
+  }
+  .cinema-controls {
+    padding: 4px 12px 8px;
+  }
+}

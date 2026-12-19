@@ -84,6 +84,14 @@ pub struct Downloads {
 }
 
 impl Downloads {
+    pub(super) fn transferring(&self) -> bool {
+        self.queue.pool.lock().map_or(true, |pool| {
+            pool.jobs
+                .values()
+                .any(|job| matches!(job.status["state"].as_str(), Some("queued" | "running")))
+        })
+    }
+
     pub fn new(home: &Path) -> Result<Self> {
         let store = Store::new(home)?;
         let provider = Provider::new(home, &store.provider())?;

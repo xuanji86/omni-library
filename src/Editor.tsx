@@ -12,10 +12,9 @@ import {
   X,
 } from 'lucide-react'
 import {
-  api,
+  useLibrary,
   confirm,
   fields,
-  fileAction,
   open,
   type Detail,
   type Fields,
@@ -128,6 +127,7 @@ function Resolve({
   row: ImportRow
   replaceRow?: (next: ImportRow) => void
 }) {
+  const { api, fileAction } = useLibrary()
   const t = translator(data.settings.locale)
   const moving = row.status === 'move'
   const [creating, create] = useState(!row.workID)
@@ -303,6 +303,7 @@ function Resolve({
 }
 
 function Imports({ data, paths, close, refresh }: PanelProps & { paths: string[] }) {
+  const { api } = useLibrary()
   const t = translator(data.settings.locale)
   const [rows, show] = useState<ImportRow[]>([])
   const [total, count] = useState(0)
@@ -444,7 +445,7 @@ type Lookup = { candidates: Hit[]; unavailable: string[]; identifierConflict?: b
 type BookData = Detail & { savedHits?: Record<string, Hit[]> }
 const artworkKey = (file: string) => 'Books/.library/art/' + file
 
-function lookup(values: Fields, sources: string[], md5Lookup?: string) {
+function lookup(api: import('./api').Command, values: Fields, sources: string[], md5Lookup?: string) {
   const allowed = ['title', 'author', 'isbn', 'otherISBN', 'series', 'no', 'language', 'cat', 'sub']
   return api<Lookup>('lookup', {
     ...Object.fromEntries(allowed.map((k) => [k, values[k] || ''])),
@@ -473,6 +474,7 @@ function Comparison({
   art?: string
   preview: (s: string) => void
 }) {
+  const { api } = useLibrary()
   const [loading, wait] = useState(false)
   const [failure, fail] = useState('')
   const differences: Fields = {}
@@ -564,6 +566,7 @@ const isCode = (data: Snapshot, code?: string) =>
   code && Object.hasOwn(data.languages, code) ? code : undefined
 
 function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: FormTask }) {
+  const { api } = useLibrary()
   const t = translator(data.settings.locale)
   const manual = task.kind === 'manual',
     batch = task.kind === 'batch'
@@ -836,7 +839,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
               ? fields(item, await api<Detail>('detail', { id: item.id }), item.lang)
               : { ...draft, language: code }
           if (stop.current) break
-          const answer = await lookup(values, enabled, md5Lookup)
+          const answer = await lookup(api, values, enabled, md5Lookup)
           if (stop.current) break
           const resultKey = multiple && item ? item.id + ':' + item.lang : key
           setResult((prev) => ({ ...prev, [resultKey]: answer }))

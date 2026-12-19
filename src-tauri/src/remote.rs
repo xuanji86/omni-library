@@ -7,6 +7,7 @@ use url::Url;
 
 #[derive(Clone)]
 struct Connection {
+    space: String,
     origin: String,
     client: Client,
     token: String,
@@ -14,7 +15,7 @@ struct Connection {
 #[derive(Default)]
 pub struct Remote(Mutex<Option<Connection>>);
 
-fn origin(address: &str) -> Result<String, String> {
+pub(super) fn origin(address: &str) -> Result<String, String> {
     let u = Url::parse(address.trim()).map_err(|_| "服务端地址无效")?;
     if !u.username().is_empty()
         || u.password().is_some()
@@ -50,6 +51,104 @@ fn checked(resp: Response) -> Result<Response, String> {
 }
 const ERROR: &str = "无法连接服务端，请检查地址、网络和证书";
 impl Remote {
+    #[cfg(target_os = "macos")]
+    pub fn pair_credentials(&self, address: &str) -> Result<(String, String), String> {
+        let guard = self.0.lock().map_err(|_| ERROR)?;
+        let c = guard
+            .as_ref()
+            .filter(|c| c.origin == address)
+            .ok_or(ERROR)?;
+        Ok((c.origin.clone(), c.token.clone()))
+    }
+
+    // Pin a playing stream to the authenticated connection it started on.
+    pub fn snapshot(&self, origin: &str) -> Result<Self, String> {
+        let conn = self
+            .0
+            .lock()
+            .map_err(|_| ERROR)?
+            .clone()
+            .filter(|c| c.origin == origin)
+            .ok_or(ERROR)?;
+        Ok(Self(Mutex::new(Some(conn))))
+    }
+
+    // The WebView gets only the selected track's opaque ID and size. The
+    // bearer never goes in a media URL or through the JS audio element.
+    pub fn audio(
+        &self,
+        req: tauri::http::Request<Vec<u8>>,
+    ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
+        use std::io::Read;
+        use tauri::http::{header, Method, Response};
+        let (id, len) = req
+            .uri()
+            .path()
+            .strip_prefix("/remote-")
+            .and_then(|x| x.split_once('-'))
+            .ok_or(ERROR)?;
+        let size = len.parse::<u64>()?;
+        if !omni_core::media::valid_id(id)
+            || !(1..=16_u64 << 30).contains(&size)
+            || !matches!(*req.method(), Method::GET | Method::HEAD)
+        {
+            return Err(ERROR.into());
+        }
+        let client = self.0.lock().map_err(|_| ERROR)?.clone().ok_or(ERROR)?;
+        let (start, end) = match req.headers().get(header::RANGE) {
+            Some(v) => crate::playback::range(v.to_str()?, size).ok_or(ERROR)?,
+            None => (0, size - 1),
+        };
+        let end = end.min(start + 2 * 1024 * 1024 - 1);
+        let res = client
+            .client
+            .get(format!("{}/api/v1/media/{id}", client.origin))
+            .bearer_auth(client.token)
+            .header("x-omni-space", &client.space)
+            .header(header::RANGE, format!("bytes={start}-{end}"))
+            .timeout(Duration::from_secs(20))
+            .send()?;
+        let range = format!("bytes {start}-{end}/{size}");
+        if res.status().as_u16() != 206
+            || res
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|s| s.to_str().ok())
+                != Some(&range)
+        {
+            return Err(ERROR.into());
+        }
+        let mime = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .ok_or(ERROR)?
+            .clone();
+        if !mime.to_str()?.starts_with("audio/") {
+            return Err(ERROR.into());
+        }
+        let mut body = vec![];
+        let head = req.method() == Method::HEAD;
+        if !head {
+            res.take(end - start + 2).read_to_end(&mut body)?;
+            if body.len() as u64 != end - start + 1 {
+                return Err(ERROR.into());
+            }
+        }
+        let mut builder = Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CACHE_CONTROL, "no-store");
+        if head && req.headers().get(header::RANGE).is_none() {
+            return Ok(builder.header(header::CONTENT_LENGTH, size).body(body)?);
+        }
+        if end + 1 != size || start != 0 || req.headers().contains_key(header::RANGE) {
+            builder = builder.status(206).header(header::CONTENT_RANGE, range)
+        }
+        Ok(builder
+            .header(header::CONTENT_LENGTH, end - start + 1)
+            .body(body)?)
+    }
+
     pub fn run(&self, kind: &str, mut req: Value) -> Result<Value, String> {
         match kind {
             "status" => {
@@ -85,17 +184,30 @@ impl Remote {
                     .send()
                     .map_err(|_| ERROR)?;
                 let info = checked(response)?.json::<Value>().map_err(|_| ERROR)?;
-                if info["service"] != "omni" {
-                    return Err("服务端版本不兼容".into());
+                if info["service"] != "omni" || info["mediaApi"] != 1 {
+                    return Err("请将自部署服务端更新到 0.4 或更高版本".into());
                 }
                 *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
+                    space: "primary".into(),
                     origin: origin.clone(),
                     token,
                     client,
                 });
                 return Ok(json!(origin));
             }
-            "rpc" | "upload" | "download" => {}
+            "select" => {
+                let mut c = self.0.lock().map_err(|_| ERROR)?;
+                let current = c.as_mut().ok_or(ERROR)?;
+                let id = req["space"].as_str().ok_or(ERROR)?;
+                if req["address"] != current.origin
+                    || (id != "primary" && !omni_core::media::valid_id(id))
+                {
+                    return Err(ERROR.into());
+                }
+                current.space = id.into();
+                return Ok(Value::Null);
+            }
+            "spaces" | "rpc" | "upload" | "download" => {}
             _ => return Err("无效操作".into()),
         }
         let c = self
@@ -104,13 +216,16 @@ impl Remote {
             .map_err(|_| ERROR)?
             .clone()
             .ok_or("服务已断开，请重新连接")?;
-        if req["address"] != c.origin {
+        if req["address"] != c.origin
+            || (kind != "spaces" && req["space"].as_str().unwrap_or("primary") != c.space)
+        {
             return Err("服务端已切换，请重新打开".into());
         }
         let call = req["call"].take();
         let post = c
             .client
             .post(format!("{}/api/v1/{kind}", c.origin))
+            .header("x-omni-space", &c.space)
             .bearer_auth(&c.token);
         if kind == "upload" {
             let src = Path::new(req["local"].as_str().ok_or(ERROR)?);

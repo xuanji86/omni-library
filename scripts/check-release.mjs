@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 const git = (...args) => execFileSync('git', args)
 const fixtures = {
+  'tests/fixtures/sample.omniindex': '12bcca6660666888c762170bceb1d3948ac3df53d0ee89aa7fdead0f145643ea',
   'docs/catalog/blank.omnicatalog': 'e22d4652309375af305e61526bf50c726a33eeb552fe4210ffbaa8e7b4021572',
   'docs/catalog/books.csv': '13dfbcad34f4506fa139b81198a74b31f74c72b8baae837bc174fa1b89df969e',
   'docs/library-en.jpg': '627c0c6b578e263b9b5bf96dec5a93b1b54c995eb7b0180ddfca7ea80c9144ff',
@@ -17,10 +18,10 @@ const allowed = [
   /^(?:\.gitattributes|\.gitignore|\.dockerignore|\.prettierrc|README(?:\.en)?\.md|Cargo\.(?:toml|lock)|rust-toolchain\.toml|package(?:-lock)?\.json|tsconfig\.json|index\.html|Dockerfile|compose\.yaml)$/,
   /^\.github\/workflows\/build\.yml$/,
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
-  /^src-tauri\/(?:src\/\w+\.rs|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
+  /^src-tauri\/(?:src\/\w+\.rs|src\/surface\.m|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
   /^crates\/omni-(?:core|server)\/(?:Cargo\.toml|examples\/backend_driver\.rs|src\/(?:\w+\/)*\w+\.rs)$/,
   /^scripts\/(?:(?:check|build)\.sh|(?:(?:check|package)-release|sign-updates)\.mjs)$/,
-  /^tests\/(?:(?:ui|web|desktop)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
+  /^tests\/(?:(?:ui|web|desktop|media)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
 ]
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)
 for (const entry of entries) {

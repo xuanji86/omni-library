@@ -57,6 +57,14 @@ try {
   const s = await dispatch('bootstrap')
   assert(s.empty)
   await p.goto(origin)
+  await btn('本机媒体库').waitFor()
+  assert.equal(await p.locator('.ob-tile,.ob-sidebar').count(), 0)
+  await snap('start')
+  await click('本机媒体库')
+  await btn('电子书').waitFor()
+  assert.equal(await p.locator('.type-card').count(), 7)
+  await snap('types')
+  await click('电子书')
   await p.getByText('书库为空').waitFor()
   await btn('稍后提醒').waitFor()
   assert.equal(checks, 1)
@@ -64,7 +72,738 @@ try {
   await snap('update-confirm')
   await click('稍后提醒')
   await hidden()
+  // Location switching must be exercised by the desktop bridge, not a
+  // simulated list in JS. Use an isolated external directory and synthetic data.
+  await click('媒体库')
+  await click('切换媒体库')
+  await click('新建本机媒体库')
+  await p.getByLabel('媒体库名称').fill('临时工作室')
+  await click('创建')
+  await btn('临时工作室').waitFor()
+  const external = path.join(tmp, '移动硬盘')
+  fs.mkdirSync(external)
+  picked = external
+  await click('新建本机媒体库')
+  await p.getByLabel('媒体库名称').fill('外接资料')
+  await click('选择空目录…')
+  await p.locator('output').filter({ hasText: external }).waitFor()
+  await click('创建')
+  await btn('外接资料').waitFor()
+  await snap('locations')
+  fs.renameSync(external, external + '.gone')
+  await click('刷新')
+  await p.getByText('不可用 · 接入原存储后重试').waitFor()
+  await click('外接资料')
+  await p.getByRole('alert').filter({ hasText: '接入原存储设备' }).waitFor()
+  assert(!fs.existsSync(external))
+  fs.renameSync(external + '.gone', external)
+  await click('外接资料')
+  await btn('电子书').waitFor()
+  await click('切换媒体库')
+  await click('临时工作室')
+  await click('电子书')
+  await p.getByText('书库为空').waitFor()
+  await click('媒体库')
+  await click('全部媒体')
+  const addShelf = async (kind, name) => {
+    await click('新建子库…')
+    await p.locator('.mh-form').getByRole('button', { name: kind, exact: true }).click()
+    await p.locator('.mh-form input[name=name]').fill(name)
+    await click('创建')
+    await hidden()
+  }
+  await addShelf('电子书', '旅行阅读')
+  for (const [i, name] of ['家庭电影', '旅途影像'].entries()) {
+    await addShelf('电影', name)
+    const src = path.join(tmp, '片段' + i + '.mkv')
+    fs.writeFileSync(src, Buffer.from([0x1a, 0x45, 0xdf, 0xa3, i]))
+    picked = [src]
+    await click('导入媒体')
+    const lookup = p.getByLabel('识别番号并自动刮削影片资料和封面')
+    if (process.platform === 'darwin') await lookup.uncheck()
+    else assert.equal(await lookup.count(), 0)
+    await p.locator('.mh-form input[name=title]').fill('晨光片段')
+    await click('确认导入')
+    await hidden()
+  }
+  await click('返回资源类型')
+  await p.locator('.type-card').filter({ hasText: '电影' }).getByText('2 项').waitFor()
+  await snap('types')
+  await click('电子书')
+  await p.getByRole('heading', { name: '选择书库' }).waitFor()
+  await snap('books-picker')
+  await click('旅行阅读')
+  await p.getByText('书库为空').waitFor()
+  await click('媒体库')
+  await p.getByRole('heading', { name: '选择书库' }).waitFor()
+  await click('返回资源类型')
+  await click('电影')
+  await btn('晨光片段').nth(1).waitFor()
+  assert.equal(await btn('晨光片段').count(), 2)
+  assert.equal(await p.getByText('旅行阅读').count(), 0)
+  await snap('movies')
+  await p.locator('.ob-sidebar button').filter({ hasText: '家庭电影' }).click()
+  await btn('晨光片段').first().waitFor()
+  assert.equal(await btn('晨光片段').count(), 1)
+  await click('返回资源类型')
+  await click('电影')
+  await btn('晨光片段').first().waitFor()
+  assert.equal(await btn('晨光片段').count(), 1)
+  await click('返回资源类型')
+  await click('切换媒体库')
+  await click('本机媒体库')
+  await click('电影')
+  await p.locator('.mh-empty').waitFor()
+  assert.equal(await btn('晨光片段').count(), 0)
+  await click('返回资源类型')
+  await click('电子书')
+  await btn('书库设置').waitFor()
+  picked = undefined
+  console.log(
+    'PASS multiple roots, offline and reattached directory, book picker, category counts, movie filtering and return path',
+  )
+  if (process.platform === 'darwin') {
+    // Use the same Rust vault with a temporary profile. No personal password,
+    // existing catalogue or installed video plugin enters this test.
+    const privateShelf = p.locator('.ob-sidebar button').filter({ hasText: '加密存储区' })
+    const currentPrivate = p.locator('.ob-sidebar [aria-current="page"]').filter({ hasText: '加密存储区' })
+    const field = p.getByLabel('输入密码', { exact: true })
+    const phrase = 'Temporary vault test 68'
+    const expectContrast = async (button) => {
+      await button.waitFor()
+      const contrast = await button.evaluate((el) => {
+        const css = getComputedStyle(el)
+        function luminance(color) {
+          const [r, g, b] = color
+            .match(/[\d.]+/g)
+            .slice(0, 3)
+            .map((s) => Number(s) / 255)
+            .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const a = luminance(css.color),
+          b = luminance(css.backgroundColor)
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+      })
+      assert(contrast >= 4.5, 'Low button contrast: ' + contrast)
+    }
+    await click('媒体库')
+    await click('全部媒体')
+    await click('本机设置')
+    const original = await p.locator('html').evaluate((el) => el.style.colorScheme)
+    for (const scheme of ['light', 'dark']) {
+      await p.locator('html').evaluate((el, s) => (el.style.colorScheme = s), scheme)
+      await expectContrast(btn('安装'))
+    }
+    await p.locator('dialog[open]').screenshot({ path: path.join(out, 'components-dark.png') })
+    await p.locator('html').evaluate((el, s) => (el.style.colorScheme = s), original)
+    await click('密码入口')
+    await click('首次设置密码')
+    await field.fill(phrase)
+    await p.getByLabel('再次输入密码').fill(phrase)
+    await expectContrast(btn('创建并进入'))
+    await click('创建并进入')
+    await currentPrivate.waitFor()
+    await hidden()
+    picked = [pdf, book]
+    await click('导入加密副本')
+    await btn('note.pdf').waitFor()
+    await btn('example.epub').waitFor()
+    assert.equal((await dispatch('libraries', { action: 'browse' })).items.length, 0)
+    await btn('note.pdf').click()
+    await btn('导出未加密副本').waitFor()
+    await snap('hidden-library')
+    const booksButton = p.locator('.ob-sidebar button').filter({ hasText: '电子书' })
+    assert.equal(await booksButton.locator('em').innerText(), '2')
+    await booksButton.click()
+    await btn('example.epub').waitFor()
+    await privateShelf.click()
+    await click('列表')
+    await p.locator('.ob-list .ob-tile').first().waitFor()
+    await click('网格')
+    await click(/^全部媒体/)
+    const search = p.getByLabel('跨库搜索', { exact: true })
+    await search.fill('note.pdf')
+    await btn('note.pdf').click()
+    await click('立即锁定')
+    await privateShelf.waitFor({ state: 'detached' })
+    await click('全部媒体')
+    assert.equal(await search.inputValue(), '')
+    assert.equal(await booksButton.locator('em').innerText(), '0')
+    assert.equal(
+      await p
+        .locator('body')
+        .getByText(/note\.pdf|example\.epub|加密存储区/)
+        .count(),
+      0,
+    )
+    await search.fill('note.pdf')
+    assert.equal(await btn('note.pdf').count(), 0)
+    await click('返回资源类型')
+    await click('电子书')
+    await click('书库设置')
+    await click('配置')
+    await click('密码入口')
+    await field.fill('wrong-password')
+    await field.press('Enter')
+    await p.getByText('密码不正确或加密目录损坏').waitFor()
+    assert.equal(await privateShelf.count(), 0)
+    await field.fill(phrase)
+    await field.press('Enter')
+    await click('全部媒体')
+    await privateShelf.click()
+    await currentPrivate.waitFor()
+    await hidden()
+    await btn('note.pdf').waitFor()
+    // The encrypted copy area remains independent of ordinary shelves.
+    const shelf = (name) => p.locator('.ob-sidebar .ob-shelf').filter({ hasText: name })
+    async function unlock() {
+      await field.fill(phrase)
+      await field.press('Enter')
+      // Both the create dialog and password dialog must close.
+      await p.waitForFunction(() => !document.querySelector('dialog[open]'))
+    }
+    await shelf('我的书库').click()
+    await click('隐藏此库')
+    await btn('取消隐藏').waitFor()
+    await click('立即锁定')
+    await privateShelf.waitFor({ state: 'detached' })
+    await p.reload()
+    await click('本机媒体库')
+    await click('全部媒体')
+    await btn('本机设置').waitFor()
+    assert.equal(await shelf('我的书库').count(), 0)
+    // The back action now leads to type selection, never into a hidden book.
+    assert.equal(await btn('返回书库').count(), 0)
+    assert.equal(await btn('进入书库').count(), 0)
+    await click('返回资源类型')
+    await click('电子书')
+    await p.locator('.mh-empty').waitFor()
+    assert.equal(await p.locator('.ob-tile').count(), 0)
+    await click('返回资源类型')
+    await click('全部媒体')
+    await click('新建子库…')
+    const form = p.locator('.mh-form')
+    await form.getByRole('button', { name: '音乐', exact: true }).click()
+    await form.locator('input[name=name]').fill('试音室')
+    await form.getByLabel('隐藏此媒体库').check()
+    await form.locator('button[type=submit], button.primary').last().click()
+    await unlock()
+    await shelf('试音室').waitFor()
+    await shelf('我的书库').waitFor()
+    await shelf('试音室').click()
+    await btn('导入媒体').waitFor()
+    await btn('取消隐藏').waitFor()
+    const movieLib = await dispatch('libraries', {
+      action: 'create',
+      kind: 'movie',
+      name: '测试电影',
+      hidden: true,
+    })
+    const fixture = path.join(tmp, 'DEMO-123.mkv')
+    fs.writeFileSync(fixture, Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+    fs.writeFileSync(
+      path.join(tmp, 'DEMO-123.nfo'),
+      '<movie><title>清晨样片</title><actor><name>模拟演员</name></actor><studio>合成影业</studio><year>2024</year></movie>',
+    )
+    await dispatch('media_add', { shelf: movieLib.id, path: fixture, title: '测试样片' })
+    await click('刷新媒体库')
+    await shelf('测试电影').click()
+    await click('测试样片')
+    await click('刮削影片…')
+    await p.getByText('预览来源 · NFO').waitFor()
+    assert.equal(await p.locator('input[name=code]').inputValue(), 'DEMO-123')
+    await snap('movie-lookup')
+    await click('应用影片信息')
+    await hidden()
+    await btn('清晨样片').waitFor()
+    assert((await p.locator('.movie-info').innerText()).includes('模拟演员'))
+    // Provider HTML/JSON is exercised by Rust's parser tests. Replay a miss,
+    // metadata-only hit and cover hit without letting this WebView test send
+    // data to an actual provider. Nothing should persist before Apply.
+    await p.evaluate(() => {
+      const prev = window.__TAURI_INTERNALS__.invoke
+      window.lookups = []
+      window.__TAURI_INTERNALS__.invoke = async (cmd, payload) => {
+        if (cmd === 'jav_metadata' && ['title_lookup', 'actor_lookup'].includes(payload.req.action)) {
+          const { query, source, action } = payload.req
+          ;(window.general ??= []).push([query, source])
+          if (action === 'actor_lookup')
+            return [{ name: query, bio: '仅供界面测试的演员简介', source, avatar: jacket(64, 78, '#477868') }]
+          return [
+            {
+              source: source + ' · 1',
+              movie: { code: '', title: '影片候选', actors: '模拟演员', genres: '示例' },
+              cover: null,
+            },
+          ]
+        }
+        if (cmd !== 'jav_metadata' || payload.req.action !== 'direct') return prev(cmd, payload)
+        const req = payload.req
+        window.lookups.push(Object.keys(req).sort().join(',') + ' ' + req.source)
+        if (req.source === 'LibreDMM') throw Error('未找到匹配番号')
+        const movie = {
+          code: req.code,
+          title: req.code === 'DEMO-217' ? '导入样片' : '预览样片',
+          actors: '模拟演员',
+          year: '2025',
+          director: '示例导演',
+          studio: '新制片厂',
+          genres: '剧情、纪录',
+        }
+        function jacket(width, height, color) {
+          const canvas = document.createElement('canvas')
+          canvas.width = width
+          canvas.height = height
+          const ctx = canvas.getContext('2d')
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, width, height)
+          ctx.fillStyle = '#ffffffcc'
+          ctx.font = 'bold 16px system-ui'
+          ctx.fillText(payload.req.source, 10, 34)
+          return canvas.toDataURL('image/jpeg').split(',')[1]
+        }
+        const tone = req.source === 'JavDB' ? '#286f7e' : req.source === 'JAV321' ? '#654276' : '#915638'
+        return {
+          movie,
+          source: req.source,
+          cover: req.source === 'R18.dev' ? null : jacket(450, 300, tone),
+          poster: req.source === 'R18.dev' ? null : jacket(200, 300, tone),
+          native: req.source === 'R18.dev' ? null : jacket(147, 200, '#465a84'),
+        }
+      }
+    })
+    await click('刮削影片…')
+    await p.getByText('预览来源 · NFO').waitFor()
+    const picker = p.getByLabel('查询来源', { exact: true })
+    assert.equal(await picker.locator('option').count(), 13)
+    assert.equal(
+      await p.locator('.movie-lookup input[type=password],.movie-lookup input[type=url]').count(),
+      0,
+    )
+    assert.deepEqual(await p.evaluate(() => window.lookups), [])
+    await click('按番号查询')
+    await p.getByText('预览来源 · R18.dev · 封面 JavDB').waitFor()
+    await p.getByAltText('封面预览').waitFor()
+    assert.deepEqual(
+      await p.evaluate(() => window.lookups),
+      ['LibreDMM', 'R18.dev', 'JavDB'].map((s) => 'action,asset,code,source ' + s),
+    )
+    await picker.selectOption('JAVDatabase')
+    await click('按番号查询')
+    await p.getByText('预览来源 · JAVDatabase', { exact: true }).waitFor()
+    assert.equal(await p.evaluate(() => window.lookups.length), 4)
+    await click('多源候选')
+    const candidates = p.locator('.movie-candidate')
+    await candidates.filter({ hasText: 'AV-Channel' }).waitFor()
+    assert((await candidates.count()) >= 5)
+    await candidates.filter({ hasText: 'JAV321' }).getByRole('button', { name: '采用资料' }).click()
+    await candidates.filter({ hasText: 'JavDB' }).getByRole('button', { name: '采用封面' }).click()
+    assert.equal(
+      await candidates
+        .filter({ hasText: 'JAV321' })
+        .getByRole('button', { name: '采用资料' })
+        .getAttribute('aria-pressed'),
+      'true',
+    )
+    assert.equal(
+      await candidates
+        .filter({ hasText: 'JavDB' })
+        .getByRole('button', { name: '采用封面' })
+        .getAttribute('aria-pressed'),
+      'true',
+    )
+    await p.getByLabel('片名 · 采用字段', { exact: true }).selectOption('清晨样片')
+    assert.equal(
+      await p.locator('.movie-field').filter({ hasText: '片名' }).locator('input').inputValue(),
+      '清晨样片',
+    )
+    await click('原生竖版')
+    await click('横版封套')
+    await click('竖版海报')
+    await snap('movie-candidates')
+    await p.locator('input[name=code]').fill('DEMO-321')
+    assert.equal(await p.getByAltText('封面预览').count(), 0)
+    await click('取消')
+    await hidden()
+    await btn('清晨样片').waitFor()
+    assert.equal(await btn('预览样片').count(), 0)
+    console.log(
+      'PASS 12 built-in sources, no background requests, fallback, single provider, cover reset and cancel',
+    )
+    // This driver has no AppKit window. Reproduce asynchronous, out-of-date
+    // mpv polls and verify the real player keeps the requested position.
+    await p.evaluate(() => {
+      const prev = window.__TAURI_INTERNALS__.invoke
+      let pos = 2,
+        target,
+        old = 0
+      window.__TAURI_INTERNALS__.invoke = async (cmd, payload) => {
+        if (cmd !== 'cinema') return prev(cmd, payload)
+        if (['pause', 'volume', 'fullscreen'].includes(payload.req.action))
+          (window.shortcuts ??= []).push(payload.req.action)
+        if (payload.req.action === 'delay') window.delay = payload.req.value
+        if (payload.req.action === 'seek') {
+          window.forceEnd = false
+          window.seekCount = (window.seekCount || 0) + 1
+          target = payload.req.value
+          old = 3
+          return null
+        }
+        if (payload.req.action !== 'poll') return null
+        if (window.forceEnd) window.endPolls++
+        if (target !== undefined && old-- <= 0) pos = target
+        return {
+          position: window.forceEnd ? 60 : pos,
+          ended: !!window.forceEnd,
+          paused: true,
+          volume: 100,
+          ready: true,
+          duration: 60,
+          tracks: [
+            { type: 'audio', id: '1', lang: '中文' },
+            { type: 'sub', id: '1', title: '简体中文' },
+          ],
+          aid: '1',
+          sid: '1',
+          width: 3840,
+          height: 2160,
+          delay: window.delay || 0,
+          hw: 'videotoolbox',
+          speed: 1,
+          seeking: old > 0,
+        }
+      }
+    })
+    await p.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = (cmd, payload) =>
+        cmd === 'video_plugin' && payload.action === 'status'
+          ? Promise.resolve({ installed: true, present: true })
+          : invoke(cmd, payload)
+    })
+    await click('在 Omni 内播放')
+    await p.locator('.cinema input[type=range]:enabled').first().waitFor()
+    await click('字幕同步')
+    await click('延后 0.1 s')
+    await p.locator('.sub-sync strong').filter({ hasText: '+0.1 s' }).waitFor()
+    await snap('player')
+    await click('字幕同步')
+    const videoSlider = p.getByLabel('播放进度')
+    await p.waitForFunction(() => document.querySelector('.cinema input')?.valueAsNumber === 2)
+    const rect = await videoSlider.boundingBox()
+    await p.keyboard.down('Shift')
+    await p.mouse.move(rect.x + 8 + (rect.width - 16) / 30, rect.y + rect.height / 2)
+    await p.mouse.down()
+    await p.mouse.move(rect.x + rect.width * 0.8, rect.y + rect.height / 2, { steps: 12 })
+    await p.keyboard.up('Shift')
+    await p.evaluate(() => {
+      window.endPolls = 0
+      window.forceEnd = true
+    })
+    await p.waitForFunction(() => window.endPolls >= 2)
+    assert.equal(await p.evaluate(() => window.seekCount || 0), 0)
+    assert.equal(
+      await p
+        .locator('.cinema input')
+        .first()
+        .evaluate((el) => el.closest('.cinema').querySelector('.cinema-controls small').textContent),
+      '00:00:48',
+    )
+    assert(Math.abs(Number(await videoSlider.inputValue()) - 48) < 1)
+    await p.mouse.up()
+    assert.equal(await p.evaluate(() => window.seekCount), 1)
+    for (const k of ['m', 'Space', 'f']) await p.keyboard.press(k)
+    assert.deepEqual(await p.evaluate(() => window.shortcuts), ['volume', 'pause', 'fullscreen'])
+    const samples = await videoSlider.evaluate(async (el) => {
+      const values = []
+      for (let i = 0; i < 50; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        values.push(el.valueAsNumber)
+      }
+      return values
+    })
+    assert(
+      samples.every((v) => v > 45 && v < 51),
+      JSON.stringify(samples),
+    )
+    // Drag from the track rather than the thumb, release outside the control.
+    await p.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    await p.mouse.down()
+    await p.mouse.move(rect.x - 12, rect.y - 20, { steps: 6 })
+    assert.equal(Number(await videoSlider.inputValue()), 0)
+    await p.mouse.up()
+    assert.equal(await p.evaluate(() => window.seekCount), 2)
+    console.log('PASS timeline previews during drag, commits once and clamps outside the bar')
+    await click('返回')
+    await hidden()
+    // Exercise a real import and its asynchronous queue in a locked-capable
+    // library. The network seam above supplies only synthetic film data.
+    const inputs = ['DEMO-217', 'Holiday.S01E04.1080p', 'ABC-791+XYZ-510']
+    picked = inputs.map((title, i) => {
+      const file = path.join(tmp, title + '.mkv')
+      fs.writeFileSync(file, Buffer.from([0x1a, 0x45, 0xdf, 0xa3, i]))
+      return file
+    })
+    await p.evaluate(() => {
+      window.lookups = []
+    })
+    await click('导入媒体')
+    assert(await p.getByLabel('识别番号并自动刮削影片资料和封面').isChecked())
+    await click('确认导入')
+    await btn('完成').waitFor()
+    assert.equal(await p.locator('.batch-file').filter({ hasText: '未识别唯一番号' }).count(), 2)
+    await click('完成')
+    await hidden()
+    const savedFilm = async (title) =>
+      (await dispatch('libraries', { action: 'browse' })).items.find((x) => x.title === title)
+    assert.equal((await savedFilm('导入样片')).orientation, 'poster')
+    assert.equal((await savedFilm('导入样片')).details.code, 'DEMO-217')
+    assert.equal(await p.evaluate(() => window.lookups.length), 3)
+    await click('导入样片')
+    await click('横版封套')
+    await p.locator('.movie-switch button[aria-pressed=true]').filter({ hasText: '横版封套' }).waitFor()
+    assert.equal((await savedFilm('导入样片')).orientation, 'wide')
+    const wide = p.locator('.ob-grid .full-jacket')
+    await wide.waitFor()
+    const box = await wide.boundingBox()
+    assert(Math.abs(box.width / box.height - 1.5) < 0.02, 'landscape frame should be 3:2')
+    const portraitBox = await p.locator('.ob-grid .ob-art:not(.full-jacket)').first().boundingBox()
+    assert(Math.abs(portraitBox.width / portraitBox.height - 2 / 3) < 0.02)
+    await click('编辑信息')
+    const labels = p.getByLabel('自定义标签', { exact: true })
+    await labels.fill('收藏、经典,经典')
+    await click('保存')
+    await hidden()
+    assert.deepEqual((await savedFilm('导入样片')).tags, ['收藏', '经典'])
+    await click('刷新媒体库')
+    const facet = (name) => p.locator('.film-values button').filter({ hasText: name })
+    await facet('经典').waitFor()
+    async function checkWallRows() {
+      await p.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      )
+      const bounds = await p.locator('.mh .ob-grid .ob-row').evaluateAll((rows) =>
+        rows.map((row) => ({
+          top: row.getBoundingClientRect().top,
+          bottom: Math.max(
+            ...[...row.querySelectorAll('.ob-tile')].map((tile) => tile.getBoundingClientRect().bottom),
+          ),
+        })),
+      )
+      for (let i = 1; i < bounds.length; i++)
+        assert(bounds[i].top >= bounds[i - 1].bottom, 'overlapping media rows after resize')
+      return bounds.length
+    }
+    assert((await checkWallRows()) >= 2)
+    await click('关闭详情')
+    await checkWallRows()
+    await snap('mixed-jackets')
+    await facet('合成影业').click()
+    await btn('清晨样片').waitFor()
+    assert.equal(await btn('导入样片').count(), 0)
+    await facet('新制片厂').click()
+    await btn('导入样片').waitFor()
+    assert.equal(await btn('清晨样片').count(), 1)
+    await click('清除筛选')
+    await facet('模拟演员').click()
+    await facet('剧情').click()
+    await facet('经典').click()
+    await facet('新制片厂').click()
+    await btn('导入样片').waitFor()
+    assert.equal(await p.locator('.mh .ob-tile').count(), 1)
+    assert.equal(await p.locator('.film-chips button').count(), 5)
+    await snap('film-filters')
+    await click('清除筛选')
+    await btn('清晨样片').waitFor()
+    await click('导入样片')
+    await click('编辑信息')
+    await labels.fill('经典、重看')
+    await click('保存')
+    await hidden()
+    assert.deepEqual((await savedFilm('导入样片')).tags, ['经典', '重看'])
+    console.log('PASS 3:2 full jacket and 2:3 portrait, custom tag deduplication and four-way film facets')
+    await click('竖版海报')
+    await p.locator('.movie-switch button[aria-pressed=true]').filter({ hasText: '竖版海报' }).waitFor()
+    assert.equal((await savedFilm('导入样片')).orientation, 'poster')
+    assert.equal(await p.evaluate(() => window.lookups.length), 3)
+    await click('导入媒体')
+    await click('确认导入')
+    await hidden()
+    assert.equal(await p.evaluate(() => window.lookups.length), 3)
+    for (const apply of [false, true]) {
+      await click('批量刮削影片')
+      await click(/^开始预览/)
+      const accept = btn(/^应用所选/)
+      await accept.waitFor()
+      assert.equal((await savedFilm('清晨样片')).cover, null)
+      await p.locator('.batch-file button').filter({ hasText: '清晨样片' }).click()
+      await p.locator('.batch-review .movie-candidate').first().waitFor()
+      await snap('movie-batch')
+      if (apply) {
+        await accept.click()
+        await btn('完成').waitFor()
+        await click('完成')
+      } else await click('取消')
+      await hidden()
+    }
+    const updatedFilm = await savedFilm('清晨样片')
+    assert.equal(updatedFilm.orientation, 'poster')
+    assert.equal(updatedFilm.details.studio, '合成影业')
+    assert.equal(updatedFilm.details.actors, '模拟演员')
+    assert.deepEqual((await savedFilm('导入样片')).tags, ['经典', '重看'])
+    await snap('movie-wall')
+    // A managed copy loses its source filename. Detection must use the
+    // import-time stem while preserving edits, season and episode numbers.
+    await dispatch('libraries', { action: 'create', kind: 'episode', name: '分集演示', hidden: true })
+    await click('刷新媒体库')
+    await shelf('分集演示').click()
+    const episodeFile = path.join(tmp, 'DEMO-821 S02E04.mkv')
+    fs.writeFileSync(episodeFile, Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x33]))
+    picked = [episodeFile]
+    await click('导入媒体')
+    await p.getByLabel('复制到媒体库', { exact: true }).check()
+    await p.locator('.mh-form input[name=title]').fill('手动分集标题')
+    await p.locator('.mh-form input[name=creator]').fill('手动导演')
+    await snap('movie-import')
+    await click('确认导入')
+    await click('完成')
+    await hidden()
+    const ep = await savedFilm('手动分集标题')
+    assert.equal(ep.details.code, 'DEMO-821')
+    assert.equal(ep.creator, '手动导演')
+    assert.equal(ep.season, 2)
+    assert.equal(ep.number, 4)
+    assert(ep.assets[0].managed)
+    const other = path.join(tmp, 'DEMO-822 S02E05.mkv')
+    fs.writeFileSync(other, Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x34]))
+    picked = [other]
+    await p.evaluate(() => (window.lookups = []))
+    await click('导入媒体')
+    await p.getByLabel('识别番号并自动刮削影片资料和封面').uncheck()
+    await click('确认导入')
+    await hidden()
+    assert.equal(await p.evaluate(() => window.lookups.length), 0)
+    await click('手动分集标题')
+    await p.locator('.actor-link').filter({ hasText: '模拟演员' }).click()
+    await p.getByText('已入库作品 · 3').waitFor()
+    assert.deepEqual(await p.evaluate(() => window.general || []), [])
+    await click('查询演员资料')
+    await click('采用资料')
+    await btn('移除已保存资料').waitFor()
+    await snap('actor')
+    await p.locator('.actor-films button').filter({ hasText: '导入样片' }).click()
+    await hidden()
+    await p.locator('.movie-info').getByText('模拟演员').waitFor()
+    await click('Holiday.S01E04.1080p')
+    await click('刮削影片…')
+    await p.locator('input[name=query]').waitFor()
+    await p.waitForFunction(() => document.querySelector('input[name=query]')?.value === 'Holiday')
+    assert.equal(await p.evaluate(() => window.general.length), 1)
+    assert.equal(
+      await dialog.getByRole('button', { name: '剧集', exact: true }).getAttribute('aria-pressed'),
+      'true',
+    )
+    await dialog.getByRole('button', { name: '普通电影', exact: true }).click()
+    await click('按片名查询')
+    await btn('采用资料').waitFor()
+    await snap('ordinary')
+    await click('应用影片信息')
+    await hidden()
+    assert.equal((await savedFilm('影片候选')).details.code, '')
+    await shelf('分集演示').click()
+    await click('手动分集标题')
+    await p.locator('.actor-link').filter({ hasText: '模拟演员' }).click()
+    await p.getByText('仅供界面测试的演员简介').waitFor()
+    await p.locator('.actor-films button').first().click()
+    await hidden()
+    assert.equal(await p.evaluate(() => window.general.length), 2)
+    console.log(
+      'PASS local cast across libraries, manual person search, persistent profile, ordinary title lookup only on click',
+    )
+    console.log('PASS managed episode auto lookup, hand edits, season/episode protection, per-import opt-out')
+
+    console.log(
+      'PASS movie imports, ambiguous identifiers skipped, deduplication, multiple providers, both covers, cancellation, preview and apply',
+    )
+    picked = undefined
+    await shelf('试音室').click()
+    console.log(
+      'PASS local NFO, user review/apply, hidden movie library, timeline stable across stale mpv responses',
+    )
+    await click('返回资源类型')
+    await click('切换媒体库')
+    await click('临时工作室')
+    await click('全部媒体')
+    assert.equal(await privateShelf.count(), 0)
+    assert.equal(await shelf('试音室').count(), 0)
+    await shelf('家庭电影').click()
+    await click('隐藏此库')
+    await btn('取消隐藏').waitFor()
+    await click('返回资源类型')
+    await click('切换媒体库')
+    await click('本机媒体库')
+    await click('全部媒体')
+    await shelf('试音室').waitFor()
+    assert.equal(await shelf('家庭电影').count(), 0)
+    await snap('hidden-shelves')
+    await click('立即锁定')
+    await shelf('试音室').waitFor({ state: 'detached' })
+    await click('全部媒体')
+    assert.equal(await shelf('我的书库').count(), 0)
+    assert.equal(await shelf('测试电影').count(), 0)
+    assert.equal(await btn('清晨样片').count(), 0)
+    await click('返回资源类型')
+    await click('切换媒体库')
+    await click('临时工作室')
+    await click('电影')
+    await btn('晨光片段').waitFor()
+    assert.equal(await btn('晨光片段').count(), 1)
+    assert.equal(await shelf('家庭电影').count(), 0)
+    await click('返回资源类型')
+    await click('切换媒体库')
+    await click('本机媒体库')
+    await click('全部媒体')
+    console.log(
+      'PASS shared unlock across locations, encrypted area isolated, lock revokes hidden shelves everywhere',
+    )
+    await click('本机设置')
+    await click('密码入口')
+    await unlock()
+    await shelf('试音室').waitFor()
+    await shelf('我的书库').click()
+    await click('进入书库')
+    await btn('书库设置').waitFor()
+    assert.equal((await p.locator('.hub-entry span').innerText()).trim(), '媒体库')
+    await click('立即锁定')
+    await click('全部媒体')
+    await btn('本机设置').waitFor()
+    assert.equal(await shelf('我的书库').count(), 0)
+    await click('本机设置')
+    await click('密码入口')
+    await unlock()
+    await shelf('试音室').waitFor()
+    await shelf('我的书库').click()
+    await click('取消隐藏')
+    await btn('隐藏此库').waitFor()
+    await click('立即锁定')
+    await click('全部媒体')
+    await shelf('我的书库').waitFor()
+    assert.equal(await shelf('试音室').count(), 0)
+    console.log(
+      'PASS hide and unhide main, locked startup, create hidden music library, single unlock and book routing',
+    )
+    await click('返回资源类型')
+    await click('电子书')
+    await p.getByText('书库为空').waitFor()
+    picked = undefined
+    console.log(
+      'PASS button contrast in both themes, both password entry points, real encrypted files, selected hidden shelf, wall/list, wrong password, unlock-only search and revocation',
+    )
+  }
   await p.reload()
+  await click('本机媒体库')
+  await click('电子书')
   await p.getByText('书库为空').waitFor()
   assert.equal(checks, 1)
   assert.deepEqual(installs, [])
@@ -147,6 +886,8 @@ try {
   await click('完成')
   await hidden()
   await p.reload()
+  await click('本机媒体库')
+  await click('电子书')
   await p.locator('.ob-tile').first().waitFor()
   await click('书目管理')
   await click('Z-Library 设置…')
@@ -293,6 +1034,8 @@ try {
     await hidden()
 
     await p.reload()
+    await click('本机媒体库')
+    await click('电子书')
     await p.locator('.ob-tile img').first().waitFor()
     const shows = p.locator('.ob-sidebar > div').filter({ has: p.locator('.ob-fold', { hasText: '剧集' }) })
     const rows = shows.locator('.ob-series button:first-child')
@@ -325,6 +1068,8 @@ try {
     await checkSeries(moved)
     await snap('series-sorted')
     await p.reload()
+    await click('本机媒体库')
+    await click('电子书')
     await checkSeries(moved)
     await click('恢复默认系列顺序')
     await checkSeries(original)
@@ -347,7 +1092,10 @@ try {
     await checkSeries(original)
   }
   await p.reload()
+  await click('本机媒体库')
+  await click('电子书')
   await p.locator('.ob-tile').first().waitFor()
+  await snap('books')
   await click('书库设置')
   await click('外观')
   await p.getByLabel('界面语言').selectOption('en')

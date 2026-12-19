@@ -15,6 +15,12 @@ fn attach(home: &Path, works: &mut Map, languages: &Value) -> Result<Vec<Value>>
     if !path.is_file() {
         return Ok(trash);
     }
+    let paired = home.join(".paired").is_file()
+        || home
+            .parent()
+            .filter(|p| p.ends_with("Libraries"))
+            .and_then(Path::parent)
+            .is_some_and(|p| p.join(".paired").is_file());
     let c = db(&path)?;
     let cache = open_db(home)?;
     let hashes = cache
@@ -50,6 +56,9 @@ fn attach(home: &Path, works: &mut Map, languages: &Value) -> Result<Vec<Value>>
             .ok_or("本机藏书的作品已失效")?;
         if e["work"] != w["title"] {
             return Err("本机藏书与目录题名不一致".into());
+        }
+        if paired {
+            e["cloudOnly"] = json!(!crate::paths::managed_path(&home.join("Books"), &e)?.is_file());
         }
         let key = format!(
             "EditionCovers/{}",

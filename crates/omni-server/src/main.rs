@@ -1,4 +1,5 @@
 //! Single-owner HTTP adapter. Only this process owns its data directory.
+mod spaces;
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Multipart, Request, State},
@@ -6,9 +7,9 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
-use omni_core::{storage, Runtime};
+use omni_core::{media, Runtime};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -21,11 +22,14 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 use tower_http::services::ServeDir;
 
+type PendingFiles =
+    std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant, Response)>>;
 struct Server {
+    files: PendingFiles,
     rt: Runtime,
-    auth: Vec<u8>,
     transfers: tokio::sync::Semaphore,
     history: std::sync::Mutex<()>,
+    streams: std::sync::Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
 }
 type Shared = Arc<Server>;
 #[derive(Deserialize)]
@@ -60,7 +64,7 @@ fn user(e: Box<dyn std::error::Error + Send + Sync>) -> Error {
 async fn thread<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(|_| fail())?
 }
-async fn authorize(State(s): State<Shared>, r: Request, next: Next) -> Response {
+async fn authorize(State(s): State<spaces::Fleet>, r: Request, next: Next) -> Response {
     let supplied = r
         .headers()
         .get(header::AUTHORIZATION)
@@ -92,7 +96,13 @@ fn allowed(c: &Call) -> bool {
     match c.op.as_str() {
         "bootstrap" | "mark" | "detail" | "lookup" | "metadata" | "manage" | "maintenance"
         | "settings" | "reset_settings" | "enqueue" | "jobs" | "collect" | "history"
-        | "thumbnail" => true,
+        | "thumbnail" | "cover" | "libraries" | "media" => true,
+        "index" => {
+            matches!(action, "pause" | "resume" | "identity" | "unsubscribe")
+                || (matches!(action, "preview" | "accept")
+                    && (a["url"].is_string() || a["refresh"].is_string())
+                    && a.get("path").is_none())
+        }
         "provider" => {
             matches!(
                 action,
@@ -110,9 +120,13 @@ fn history(s: &Server, args: &Value) -> Result<Value> {
     use std::hash::{DefaultHasher, Hasher};
     // A stale second client must not replace a newer download list.
     let _guard = s.history.lock().map_err(|_| fail())?;
-    let mut items = s.rt.request("history", json!({})).map_err(user)?;
+    let id = scope(args)?;
+    let mut items =
+        s.rt.request("history", json!({"library":id}))
+            .map_err(user)?;
     let revision = |v: &Value| {
         let mut h = DefaultHasher::new();
+        h.write(id.as_bytes());
         h.write(v.to_string().as_bytes());
         format!("{:016x}", h.finish())
     };
@@ -123,26 +137,19 @@ fn history(s: &Server, args: &Value) -> Result<Value> {
                 "下载历史已在其他客户端更新，请刷新后重试".into(),
             ));
         }
-        s.rt.request("history", json!({"items":changes}))
+        s.rt.request("history", json!({"items":changes,"library":id}))
             .map_err(user)?;
         items = changes.clone()
     }
     Ok(json!({"revision":revision(&items),"items":items}))
 }
-async fn rpc(State(s): State<Shared>, Json(c): Json<Call>) -> Result<Json<Value>> {
+async fn rpc(Extension(s): Extension<Shared>, Json(c): Json<Call>) -> Result<Json<Value>> {
     if !allowed(&c) {
         return Err(bad());
     }
     thread(move || {
         let mut v = match c.op.as_str() {
-            "thumbnail" => {
-                let key = c.args["key"].as_str().ok_or_else(bad)?;
-                let width = c.args["width"]
-                    .as_u64()
-                    .filter(|w| *w <= 1440)
-                    .ok_or_else(bad)?;
-                Value::String(storage::thumbnail(&s.rt.home, key, width as u32).map_err(user)?)
-            }
+            "thumbnail" => s.rt.request("cover", c.args).map_err(user)?,
             "history" => history(&s, &c.args)?,
             _ => s.rt.request(&c.op, c.args).map_err(user)?,
         };
@@ -166,6 +173,14 @@ async fn rpc(State(s): State<Shared>, Json(c): Json<Call>) -> Result<Json<Value>
 fn upload_limit(c: &Call, ext: &str) -> Option<usize> {
     let action = c.args["action"].as_str().unwrap_or("");
     match (c.op.as_str(), action, ext) {
+        ("index", "preview" | "accept", "omniindex") => Some(8 << 20),
+        ("media_add", _, _)
+            if ["movie", "music", "audiobook", "comic"]
+                .iter()
+                .any(|k| media::supported(k, ext)) =>
+        {
+            Some(16usize << 30)
+        }
         ("import", _, "epub" | "pdf") => Some(256 << 20),
         ("art", _, "jpg" | "jpeg" | "png" | "webp" | "gif") => Some(20 << 20),
         ("catalog", "install", "omnicatalog" | "stcatalog") => Some(2 << 30),
@@ -174,7 +189,7 @@ fn upload_limit(c: &Call, ext: &str) -> Option<usize> {
         _ => None,
     }
 }
-async fn upload(State(s): State<Shared>, mut form: Multipart) -> Result<Json<Value>> {
+async fn upload(Extension(s): Extension<Shared>, mut form: Multipart) -> Result<Json<Value>> {
     let _slot = s
         .transfers
         .try_acquire()
@@ -240,6 +255,13 @@ async fn upload(State(s): State<Shared>, mut form: Multipart) -> Result<Json<Val
     if size == 0 || form.next_field().await.map_err(|_| bad())?.is_some() {
         return Err(bad());
     }
+    if c.op == "media_add" {
+        c.args["copy"] = json!(true);
+        c.args["sidecars"] = json!(false);
+    }
+    if c.op == "index" && (c.args.get("url").is_some() || c.args.get("refresh").is_some()) {
+        return Err(bad());
+    }
     c.args["path"] = json!(path);
     let rt = s.clone();
     thread(move || {
@@ -248,12 +270,186 @@ async fn upload(State(s): State<Shared>, mut form: Multipart) -> Result<Json<Val
     })
     .await
 }
-async fn download(State(s): State<Shared>, Json(c): Json<Call>) -> Result<Response> {
+fn scope(a: &Value) -> Result<&str> {
+    a.get("library")
+        .map_or(Ok("main"), |v| v.as_str().ok_or_else(bad))
+}
+
+// HTML media elements cannot attach a bearer header to range requests.
+// Issue one short-lived, file-bound HTTP-only cookie. No credentials in URLs.
+fn stream_key(headers: &axum::http::HeaderMap) -> &str {
+    headers
+        .get(header::COOKIE)
+        .and_then(|s| s.to_str().ok())
+        .and_then(|s| {
+            s.split(';')
+                .find_map(|v| v.trim().strip_prefix("omni_play="))
+        })
+        .unwrap_or("")
+}
+async fn grant_stream(
+    Extension(s): Extension<Shared>,
+    headers: axum::http::HeaderMap,
+    Json(a): Json<Value>,
+) -> Result<Response> {
+    let id = a["id"].as_str().ok_or_else(bad)?.to_string();
+    if !id.is_empty() {
+        let rt = s.clone();
+        let key = id.clone();
+        thread(move || media::asset(&rt.rt.home, &key, false).map_err(user)).await?;
+    }
+    let mut tickets = s.streams.lock().map_err(|_| fail())?;
+    tickets.retain(|_, (_, until)| *until > std::time::Instant::now());
+    tickets.remove(stream_key(&headers));
+    let key = if id.is_empty() {
+        String::new()
+    } else {
+        if tickets.len() >= 128 {
+            return Err(Error(StatusCode::TOO_MANY_REQUESTS, "播放会话已满".into()));
+        }
+        let key = format!("{:032x}", rand::random::<u128>());
+        tickets.insert(
+            key.clone(),
+            (
+                id,
+                std::time::Instant::now() + std::time::Duration::from_secs(14400),
+            ),
+        );
+        key
+    };
+    let secure = secure_cookie(&headers);
+    let cookie = format!(
+        "omni_play={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        if key.is_empty() { 0 } else { 14400 },
+        secure
+    );
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({}))).into_response())
+}
+async fn stream(
+    Extension(s): Extension<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    r: Request,
+) -> Result<Response> {
+    let key = stream_key(r.headers());
+    if !s
+        .streams
+        .lock()
+        .map_err(|_| fail())?
+        .get(key)
+        .is_some_and(|(asset, until)| *asset == id && *until > std::time::Instant::now())
+    {
+        return Err(Error(StatusCode::UNAUTHORIZED, "请重新开始播放".into()));
+    }
+    authorized_media(Extension(s), axum::extract::Path(id), r).await
+}
+async fn authorized_media(
+    Extension(s): Extension<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    r: Request,
+) -> Result<Response> {
+    let path = thread(move || media::asset(&s.rt.home, &id, false).map_err(user)).await?;
+    let mut response = tower_http::services::ServeFile::new(path)
+        .try_call(r)
+        .await
+        .map_err(|_| fail())?
+        .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        "sandbox; default-src 'none'".parse().unwrap(),
+    );
+    Ok(response)
+}
+
+fn secure_cookie(headers: &axum::http::HeaderMap) -> &'static str {
+    if headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| {
+            h.starts_with("127.0.0.1:") || h.starts_with("localhost:") || h.starts_with("[::1]:")
+        })
+    {
+        ""
+    } else {
+        "; Secure"
+    }
+}
+
+async fn grant_file(
+    Extension(s): Extension<Shared>,
+    headers: axum::http::HeaderMap,
+    c: Json<Call>,
+) -> Result<Response> {
+    let response = download(Extension(s.clone()), c).await?;
+    let mut files = s.files.lock().map_err(|_| fail())?;
+    let now = std::time::Instant::now();
+    files.retain(|_, (_, until, _)| *until > now);
+    if files.len() >= 32 {
+        return Err(Error(StatusCode::TOO_MANY_REQUESTS, "下载任务过多".into()));
+    }
+    let ticket = format!("{:032x}", rand::random::<u128>());
+    let secret = format!("{:032x}", rand::random::<u128>());
+    let cookie = format!(
+        "omni_file={secret}; Path=/fetch/{ticket}; HttpOnly; SameSite=Strict; Max-Age=60{}",
+        secure_cookie(&headers)
+    );
+    files.insert(
+        ticket.clone(),
+        (secret, now + std::time::Duration::from_secs(60), response),
+    );
+    drop(files);
+    let weak = Arc::downgrade(&s);
+    let pending = ticket.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(61)).await;
+        if let Some(server) = weak.upgrade() {
+            if let Ok(mut map) = server.files.lock() {
+                map.remove(&pending);
+            }
+        }
+    });
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({"ticket":ticket})),
+    )
+        .into_response())
+}
+async fn take_file(
+    Extension(s): Extension<Shared>,
+    axum::extract::Path(ticket): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response> {
+    let cookie = headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.split(';')
+                .find_map(|v| v.trim().strip_prefix("omni_file="))
+        })
+        .unwrap_or_default();
+    let mut files = s.files.lock().map_err(|_| fail())?;
+    if !files.get(&ticket).is_some_and(|(secret, until, _)| {
+        *until > std::time::Instant::now() && bool::from(secret.as_bytes().ct_eq(cookie.as_bytes()))
+    }) {
+        return Err(Error(StatusCode::UNAUTHORIZED, "请重新请求下载".into()));
+    }
+    Ok(files.remove(&ticket).ok_or_else(bad)?.2)
+}
+async fn download(Extension(s): Extension<Shared>, Json(c): Json<Call>) -> Result<Response> {
     let (file, temp) = thread(move || {
         let arg = |key: &str| c.args[key].as_str().ok_or_else(bad);
+        let child = s.rt.book(scope(&c.args)?).map_err(user)?;
+        let book = child.as_deref().unwrap_or(&s.rt);
         let (op, filename) = match c.op.as_str() {
-            "book" => return Ok((s.rt.edition(arg("file")?).map_err(user)?, None)),
-            "ready" => return Ok((s.rt.ready_file(arg("token")?).map_err(user)?, None)),
+            "media" => {
+                return Ok((
+                    fs::File::open(media::asset(&s.rt.home, arg("id")?, false).map_err(user)?)
+                        .map_err(|_| fail())?,
+                    None,
+                ))
+            }
+            "index" => ("index", "catalog.omniindex"),
+            "book" => return Ok((book.edition(arg("file")?).map_err(user)?, None)),
+            "ready" => return Ok((book.ready_file(arg("token")?).map_err(user)?, None)),
             "catalog" => ("catalog", "catalog.omnicatalog"),
             "mirrors" => ("mirrors", "sources.omnisources"),
             "preferences_export" => ("preferences_export", "preferences.json"),
@@ -261,13 +457,23 @@ async fn download(State(s): State<Shared>, Json(c): Json<Call>) -> Result<Respon
         };
         let dir = tempfile::tempdir().map_err(|_| fail())?;
         let path = dir.path().join(filename);
-        s.rt.request(op, json!({"path":path,"action":"export"}))
-            .map_err(user)?;
+        if op == "index" {
+            let mut args = c.args;
+            if !args.is_object() {
+                return Err(bad());
+            }
+            args["action"] = json!("publish");
+            args["path"] = json!(path);
+            s.rt.request("index", args).map_err(user)?;
+        } else {
+            book.request(op, json!({"path":path,"action":"export"}))
+                .map_err(user)?;
+        }
         Ok((fs::File::open(path).map_err(|_| fail())?, Some(dir)))
     })
     .await?;
     let bytes = file.metadata().map_err(|_| fail())?.len();
-    let stream = ReaderStream::new(tokio::fs::File::from_std(file));
+    let stream = ReaderStream::with_capacity(tokio::fs::File::from_std(file), 128 * 1024);
     // Keep temporary exports alive until the last read, including on Windows.
     let body = Body::from_stream(stream);
     let mut res = Response::builder()
@@ -282,7 +488,7 @@ async fn download(State(s): State<Shared>, Json(c): Json<Call>) -> Result<Respon
     Ok(res)
 }
 async fn health() -> Json<Value> {
-    Json(json!({"service":"omni","version":env!("CARGO_PKG_VERSION")}))
+    Json(json!({"service":"omni","mediaApi":1,"spaces":1,"version":env!("CARGO_PKG_VERSION")}))
 }
 #[tokio::main]
 async fn main() -> omni_core::Result<()> {
@@ -320,25 +526,52 @@ async fn main() -> omni_core::Result<()> {
         .map_err(|_| "This server data directory is already in use")?;
     let rt = Runtime::new(home.clone(), home.with_file_name(".desktop-only"))?;
     rt.request("bootstrap", json!({}))?;
-    let state = Arc::new(Server {
-        rt,
-        auth: format!("Bearer {token}").into_bytes(),
-        transfers: tokio::sync::Semaphore::new(3),
-        history: Default::default(),
-    });
+    let state = spaces::Cloud::new(rt, token)?;
     let api = Router::new()
         .route("/info", get(health))
         .route("/rpc", post(rpc))
         .route("/download", post(download))
+        .route("/grant-file", post(grant_file))
+        .route("/stream", post(grant_stream))
+        .route("/media/{id}", get(authorized_media))
         .layer(DefaultBodyLimit::max(8 << 20))
         .route(
             "/upload",
-            post(upload).layer(DefaultBodyLimit::max((2usize << 30) + (1 << 20))),
+            post(upload).layer(DefaultBodyLimit::max((16usize << 30) + (1 << 20))),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            spaces::select,
+        ))
+        .route("/spaces", post(spaces::manage))
+        .route(
+            "/objects/{space}/{key}",
+            get(spaces::read)
+                .put(spaces::put)
+                .layer(DefaultBodyLimit::max(9 << 20)),
         )
         .route_layer(middleware::from_fn_with_state(state.clone(), authorize))
-        .with_state(state);
+        .with_state(state.clone());
     let app = Router::new()
         .route("/healthz", get(health))
+        .route(
+            "/fetch/{ticket}",
+            get(take_file)
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    spaces::select,
+                ))
+                .with_state(state.clone()),
+        )
+        .route(
+            "/play/{id}",
+            get(stream)
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    spaces::select,
+                ))
+                .with_state(state),
+        )
         .nest("/api/v1", api)
         .route_service(
             "/",
@@ -347,7 +580,7 @@ async fn main() -> omni_core::Result<()> {
         .nest_service("/assets", ServeDir::new(assets.join("assets")))
         .layer(middleware::from_fn(headers));
     let listener = tokio::net::TcpListener::bind(
-        env::var("OMNI_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into()),
+        env::var("OMNI_BIND").unwrap_or_else(|_| "127.0.0.1:8788".into()),
     )
     .await?;
     println!("Omni Library listening on {}", listener.local_addr()?);

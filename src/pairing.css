@@ -1,0 +1,111 @@
+.place-form label.pair-agree {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  line-height: 1.65;
+}
+.place-form .pair-agree input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.pairing small,
+.pair-tools small,
+.pair-tools p {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.65;
+}
+.pairing .group {
+  margin: 0;
+}
+.pairing p {
+  margin: 6px 0;
+}
+.pair-tools {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pair-tools .between {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pair-tools input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 140px;
+}
+.pair-tools button {
+  background: var(--control);
+  min-height: 29px;
+}
+.pair-tools button.primary {
+  background: var(--ink);
+  color: var(--bg);
+}
+.pair-list {
+  display: grid;
+  max-height: 42vh;
+  overflow: auto;
+}
+.pair-list:empty {
+  display: none;
+}
+.pair-list > div,
+.pair-list > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 5px;
+}
+.pair-list > label {
+  cursor: pointer;
+}
+.pair-list > label:hover,
+.pair-list > label:has(:checked) {
+  background: var(--control);
+}
+.pair-list span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pair-list small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pair-tools [role='alert'],
+.pairing [role='alert'] {
+  color: var(--accent);
+}
+.version-change {
+  border-top: 1px solid var(--rule);
+  padding: 10px 4px;
+  overflow-wrap: anywhere;
+}
+.version-change summary {
+  cursor: pointer;
+  line-height: 1.7;
+}
+.version-change summary b {
+  font-size: 11px;
+  font-weight: 500;
+  margin: 0 8px;
+  padding: 3px 7px;
+  background: var(--control);
+  border-radius: 6px;
+}
+.version-change summary small {
+  display: inline;
+  margin-left: 14px;
+}
+.version-change p {
+  margin: 0;
+  padding: 6px 10px 6px 29px;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}

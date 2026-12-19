@@ -1,6 +1,6 @@
 // Only the bundled desktop UI can request an update. A Web library never supplies
 // a URL, verification key or package. Install exactly the version the user saw.
-use omni_core::Runtime;
+use omni_core::locations::Locations;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -36,6 +36,13 @@ pub async fn check_update(
     app: AppHandle,
     state: State<'_, Updates>,
 ) -> Result<Option<String>, String> {
+    if app
+        .config()
+        .identifier
+        .starts_with("org.omnilibrary.preview.")
+    {
+        return Ok(None);
+    }
     if state.installing.load(Ordering::SeqCst) {
         return Err(BUSY.into());
     }
@@ -78,7 +85,10 @@ pub async fn install_update(
 }
 
 async fn install(app: &AppHandle, state: &Updates, version: &str) -> Result<(), String> {
-    let busy = || app.state::<Runtime>().busy.load(Ordering::SeqCst);
+    let busy = || {
+        app.state::<Locations>().busy()
+            || app.state::<Locations>().primary.busy.load(Ordering::SeqCst)
+    };
     if busy() {
         return Err(BUSY.into());
     }

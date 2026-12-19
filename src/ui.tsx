@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X, BookOpen } from 'lucide-react'
-import { coverUrl } from './api'
+import { coverUrl, Library, usePlace } from './api'
 
 export function Modal({
   title,
@@ -25,6 +25,7 @@ export function Modal({
       className={'modal' + (wide ? ' wide' : '')}
       aria-label={title}
       onCancel={(e) => {
+        e.stopPropagation()
         e.preventDefault()
         close()
       }}
@@ -45,11 +46,19 @@ const pending = new Map<string, Promise<string>>()
 const waiting: (() => void)[] = []
 let bytes = 0,
   running = 0
+let generation = 0
+export function clearCoverSession() {
+  generation++
+  cache.clear()
+  pending.clear()
+  bytes = 0
+}
 function next() {
   while (running < 4 && waiting.length) waiting.shift()!()
 }
-function image(key: string, w: number) {
-  const k = key + '@' + w
+function image(location: string, key: string, w: number, library: string) {
+  const ticket = generation
+  const k = location + ':' + library + ':' + key + '@' + w
   const hit = cache.get(k)
   if (hit) {
     cache.delete(k)
@@ -59,9 +68,17 @@ function image(key: string, w: number) {
   if (pending.has(k)) return pending.get(k)!
   const p = new Promise<string>((resolve, reject) => {
     waiting.push(() => {
+      if (ticket !== generation) {
+        reject(new Error('封面会话已结束'))
+        return
+      }
       running++
-      coverUrl(key, w)
+      coverUrl(location, key, w, library)
         .then((src) => {
+          if (ticket !== generation) {
+            reject(new Error('封面会话已结束'))
+            return
+          }
           cache.set(k, src)
           bytes += src.length
           while (bytes > 40 * 1024 * 1024 && cache.size) {
@@ -73,7 +90,7 @@ function image(key: string, w: number) {
         }, reject)
         .finally(() => {
           running--
-          pending.delete(k)
+          if (ticket === generation) pending.delete(k)
           next()
         })
     })
@@ -82,15 +99,28 @@ function image(key: string, w: number) {
   pending.set(k, p)
   return p
 }
-export function Cover({ src, width, title }: { src?: string | null; width: number; title: string }) {
+export function Cover({
+  src,
+  width,
+  title,
+  scope,
+}: {
+  scope?: string
+  src?: string | null
+  width: number
+  title: string
+}) {
+  const location = usePlace()
+  const currentLibrary = useContext(Library)
+  const library = scope || currentLibrary
   const [loaded, set] = useState<{ key: string; value: string }>()
   const w = width <= 64 ? 128 : width <= 196 ? 392 : width <= 320 ? 640 : 1200
   useEffect(() => {
     let current = true
     if (src)
-      image(src, w).then(
+      image(location, src, w, library).then(
         (value) => {
-          if (current) set({ key: src, value })
+          if (current) set({ key: library + src, value })
         },
         () => {
           if (current) set(undefined)
@@ -99,8 +129,8 @@ export function Cover({ src, width, title }: { src?: string | null; width: numbe
     return () => {
       current = false
     }
-  }, [src, w])
-  return src && loaded?.key === src ? (
+  }, [src, w, library, location])
+  return src && loaded?.key === library + src ? (
     <img className="omni-cover" alt="" src={loaded.value} draggable={false} />
   ) : (
     <span className="no-cover">

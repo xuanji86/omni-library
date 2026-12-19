@@ -13,3 +13,4 @@
 !src-tauri/Cargo.toml
 !crates/omni-*/Cargo.toml
 !crates/omni-*/src/**/*.rs
+!src-tauri/icons/128x128.png

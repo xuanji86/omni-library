@@ -44,14 +44,14 @@ export function ConnectionPanel({
           <p>{remote}</p>
           <p>{t('更改将保存到共享书库。断开不会删除数据。')}</p>
           <button disabled={busy || blocked} type="button" onClick={() => run(disconnect)}>
-            {t(desktop ? '断开并返回本机书库' : '退出登录')}
+            {t(desktop ? '断开并返回首页' : '退出登录')}
           </button>
         </>
       ) : (
         <>
           {desktop && (
             <>
-              <p>{t('连接后使用独立的服务端书库，不自动同步本机数据。重启应用后回到本机。')}</p>
+              <p>{t('连接后使用独立的服务端书库，不自动同步本机数据。重启后可重新选择媒体库。')}</p>
               <label>
                 {t('服务端地址')}
                 <input

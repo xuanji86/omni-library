@@ -2,7 +2,7 @@ import { remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownCircle, Check, Folder, Trash2 } from 'lucide-react'
-import { api, fileAction, save, size } from './api'
+import { useLibrary, save, size } from './api'
 import type { DownloadRequest, Edition, PanelProps } from './api'
 import { Modal } from './ui'
 import { ProviderPanel, SourceSettings } from './DownloadsSources'
@@ -63,6 +63,7 @@ function Progress({ status, t }: { status: JobStatus; t: ReturnType<typeof trans
 
 export function Downloads(props: DownloadProps) {
   const { data, request, panel, notify, close, refresh } = props
+  const { api, fileAction } = useLibrary()
   const t = translator(data.settings.locale)
   const [jobs, render] = useState<Job[]>([])
   const [loaded, setLoaded] = useState(false)

@@ -48,7 +48,6 @@
   min-height: 0;
   box-shadow: none;
   cursor: pointer;
-  color: inherit;
   font-size: inherit;
 }
 :is(.ob-toolbar, .ob-sidebar, .ob-main, .ob-menu) button:disabled {
