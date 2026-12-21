@@ -72,9 +72,38 @@ try {
   await snap('update-confirm')
   await click('稍后提醒')
   await hidden()
+  const navigation = () =>
+    p.evaluate(() =>
+      ['.ob-leading button', '[data-ios-back]', '.place-path', '.ob-sidebar h4', '.ob-shelf'].map((selector) => {
+        const { x, y } = document.querySelector(selector).getBoundingClientRect()
+        return [x, y]
+      }),
+    )
+  const bookNav = await navigation()
+  assert.equal(await btn('媒体库').count(), 0)
+  await click('隐藏边栏')
+  await click('显示边栏')
+  assert.deepEqual(await navigation(), bookNav)
+  const search = p.locator('.ob-toolbar input')
+  await search.fill('first')
+  await click('书目管理')
+  await click('返回')
+  assert.equal(await search.inputValue(), '')
+  await search.fill('second')
+  await click('书目管理')
+  await click('首页')
+  assert.equal(await search.inputValue(), '')
+  await click('返回上一级')
+  for (const type of ['电影', '剧集', '音乐', '有声书', '漫画', '订阅索引', '全部媒体']) {
+    await click(type)
+    await btn('刷新媒体库').waitFor()
+    assert.deepEqual(await navigation(), bookNav, type)
+    await p.keyboard.press('Control+f')
+    assert(await search.evaluate((e) => e === document.activeElement), type)
+    await click('返回资源类型')
+  }
   // Location switching must be exercised by the desktop bridge, not a
   // simulated list in JS. Use an isolated external directory and synthetic data.
-  await click('媒体库')
   await click('切换媒体库')
   await click('新建本机媒体库')
   await p.getByLabel('媒体库名称').fill('临时工作室')
@@ -103,7 +132,7 @@ try {
   await click('临时工作室')
   await click('电子书')
   await p.getByText('书库为空').waitFor()
-  await click('媒体库')
+  await click('返回上一级')
   await click('全部媒体')
   const addShelf = async (kind, name) => {
     await click('新建子库…')
@@ -137,7 +166,7 @@ try {
   await p.getByRole('heading', { name: '选择书库' }).waitFor()
   await click('旅行阅读')
   await p.getByText('书库为空').waitFor()
-  await click('媒体库')
+  await click('返回上一级')
   await p.getByRole('heading', { name: '选择书库' }).waitFor()
   await click('返回资源类型')
   await click('电影')
@@ -190,7 +219,7 @@ try {
       })
       assert(contrast >= 4.5, 'Low button contrast: ' + contrast)
     }
-    await click('媒体库')
+    await click('返回上一级')
     await click('全部媒体')
     await click('本机设置')
     const original = await p.locator('html').evaluate((el) => el.style.colorScheme)
@@ -781,7 +810,8 @@ try {
     await shelf('我的书库').click()
     await click('进入书库')
     await btn('书库设置').waitFor()
-    assert.equal((await p.locator('.hub-entry span').innerText()).trim(), '媒体库')
+    assert.equal(await btn('媒体库').count(), 0)
+    await btn('返回上一级').waitFor()
     await click('立即锁定')
     await click('全部媒体')
     await btn('本机设置').waitFor()

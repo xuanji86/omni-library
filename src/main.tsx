@@ -357,7 +357,6 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
         visible={visible}
         active={active}
         back={back}
-        canBack={!!work}
         copyLink={copy}
         edit={(w) => edit({ kind: 'edit', work: w, code: codeOf(w, data.settings.locale) })}
         addVersion={(w) => edit({ kind: 'manual', work: w, code: codeOf(w, data.settings.locale) })}

@@ -1,31 +1,42 @@
 import { flushSync } from 'react-dom'
 import { Search, X } from 'lucide-react'
-import { useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ios, iphone } from './connection'
 import { translator } from './i18n'
 
 export function ToolbarSearch({
-  className,
   label,
   placeholder = label,
   value,
   change,
-  inputRef,
 }: {
-  className: 'ob-search' | 'mh-search'
   label: string
   placeholder?: string
   value: string
   change: (text: string) => void
-  inputRef?: RefObject<HTMLInputElement | null>
 }) {
-  const own = useRef<HTMLInputElement>(null)
-  const field = inputRef ?? own
+  const field = useRef<HTMLInputElement>(null)
   const t = translator(document.documentElement.lang === 'en' ? 'en' : 'zh')
   // Keep unfinished Pinyin out of the result list and navigation history.
   const [draft, compose] = useState<string>()
   const text = draft ?? value
   const [open, expand] = useState(false)
+  function focus() {
+    // WebKit needs focus during the original tap to show the software keyboard.
+    if (!field.current) flushSync(() => expand(true))
+    field.current?.focus()
+    field.current?.select()
+  }
+  useEffect(() => {
+    function find(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f' || document.querySelector('dialog[open]'))
+        return
+      e.preventDefault()
+      focus()
+    }
+    window.addEventListener('keydown', find)
+    return () => window.removeEventListener('keydown', find)
+  }, [])
   function dismiss() {
     field.current?.blur()
     expand(false)
@@ -38,19 +49,14 @@ export function ToolbarSearch({
         aria-label={t('搜索')}
         aria-expanded={false}
         data-filtered={!!value}
-        onClick={() => {
-          // WebKit only opens the software keyboard during the original tap.
-          flushSync(() => expand(true))
-          field.current?.focus()
-          field.current?.select()
-        }}
+        onClick={focus}
       >
         <Search aria-hidden="true" />
       </button>
     )
   const input = (
     <div
-      className={className}
+      className="ob-search"
       role="search"
       onClick={(e) => {
         if (e.target === e.currentTarget) field.current?.focus()

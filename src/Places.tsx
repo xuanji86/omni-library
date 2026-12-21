@@ -4,10 +4,8 @@ import { listen } from '@tauri-apps/api/event'
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import {
-  ArrowLeft,
   ArrowUpRight,
   Check,
-  ChevronLeft,
   ChevronRight,
   Cloud,
   FolderOpen,
@@ -27,7 +25,7 @@ import {
 import logo from '../src-tauri/icons/128x128.png'
 import { ConnectionPanel } from './ConnectionPanel'
 import { desktop, ios, open, remote } from './connection'
-import { Modal } from './ui'
+import { BackIcon, Modal } from './ui'
 import { LanLock, NearbyMacs, ShareButton } from './Share'
 import { macPlayer } from './Cinema'
 import { usePrivate, Password, LocalSettings } from './Private'
@@ -567,7 +565,7 @@ export function Categories({
     <div className="place-page">
       <header className="place-bar" data-tauri-drag-region>
         <button onClick={back} aria-label={exit} title={exit} data-ios-back>
-          {ios ? <ChevronLeft /> : <ArrowLeft />}
+          <BackIcon />
           {exit}
         </button>
         <span className="place-current">{visit.place.name}</span>

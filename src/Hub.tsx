@@ -15,8 +15,6 @@ import { useNativeAudio } from './NativeAudio'
 import { invoke } from '@tauri-apps/api/core'
 import {
   Archive,
-  ArrowLeft,
-  ChevronLeft,
   BookOpen,
   Check,
   ChevronRight,
@@ -31,7 +29,6 @@ import {
   LockKeyhole,
   List,
   Music,
-  PanelLeft,
   Pencil,
   Plus,
   RefreshCw,
@@ -44,7 +41,7 @@ import {
 } from 'lucide-react'
 import { useApi, usePlace, confirm, open, save, size, type Snapshot } from './api'
 import { desktop, ios, iphone, mediaFile, mediaURL, remote, stream, forgetFiles, picked } from './connection'
-import { Cover, Modal } from './ui'
+import { Cover, Modal, ToolbarNavigation } from './ui'
 import { gridPlan, visibleRows } from './query'
 import { translator } from './i18n'
 import './hub.css'
@@ -675,7 +672,7 @@ export function Hub({
     search('')
     select('')
     version('')
-    if (innerWidth < 850) sidebar(false)
+    if (innerWidth <= 850) sidebar(false)
   }
   useLayoutEffect(() => {
     if (unlocked) {
@@ -1056,30 +1053,19 @@ export function Hub({
   return (
     <div className={'omni-browser mh' + (side ? ' ob-side' : '') + (work || privateFile ? ' ob-detail' : '')}>
       <header className="ob-toolbar" data-tauri-drag-region>
-        <div className="ob-leading">
-          <button title={t('切换边栏')} onClick={() => sidebar(!side)}>
-            <PanelLeft />
-          </button>
-        </div>
-        <div className="ob-capsule">
-          <button
-            aria-label={t('返回资源类型')}
-            title={t('返回资源类型')}
-            disabled={busy}
-            data-ios-back
-            onClick={() => {
-              remember()
-              back()
-            }}
-          >
-            {ios ? <ChevronLeft /> : <ArrowLeft />}
-          </button>
-        </div>
-        <strong className="place-path" data-tauri-drag-region title={place + ' · ' + title}>
-          <span className="ob-loc">{place}　/　</span>
-          {title}
-        </strong>
-        <div className="ob-drag" data-tauri-drag-region />
+        <ToolbarNavigation
+          t={t}
+          side={side}
+          toggle={() => sidebar(!side)}
+          backLabel={t('返回资源类型')}
+          busy={busy}
+          back={() => {
+            remember()
+            back()
+          }}
+          place={place}
+          title={title}
+        />
         {macPlayer && !remote && (
           <button
             title={t('本机设置')}
@@ -1135,7 +1121,6 @@ export function Hub({
           </button>
         </div>
         <ToolbarSearch
-          className="mh-search"
           label={t('跨库搜索')}
           placeholder={category ? t('搜索') + ' ' + title : t(inPrivate ? '搜索加密存储区' : '搜索全部媒体')}
           value={query}
@@ -1273,7 +1258,7 @@ export function Hub({
           {iphone && query && (
             <button
               className="phone-query"
-              aria-label={t('清空搜索')}
+              aria-label={t('移除筛选 ') + query}
               onClick={() => {
                 search('')
                 view.scroll = 0

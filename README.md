@@ -91,7 +91,9 @@
 3. 核对两端的六位数字和设备名称，一致才在 Mac 上批准。配对后可浏览和编辑普通本机库，下载、播放托管副本和引用原件。隐藏库需在该设备另行解锁。加密存储区和加密配对库不共享。
 4. 在 Mac 共享面板中可以移除设备或关闭共享。Mac 必须保持运行且网络可达。已经下载到移动设备的副本不会随撤销而消失。
 
-移动端工程支持 iOS / iPadOS 18 及以上。GitHub Release 不含个人签名包。在 Apple 芯片 Mac 上安装 Xcode、Rust 和 Node.js 后运行 `npm ci`、`rustup target add aarch64-apple-ios-sim aarch64-apple-ios` 和 `rustup component add llvm-tools`。运行 `scripts/ios-sim.sh` 构建模拟器版本。真机开发需在 Xcode 登录自己的账号，将 `OMNI_DEVELOPMENT_TEAM`、`OMNI_DEVICE_UDID` 和独立的 `OMNI_BUNDLE_ID` 设为本机环境变量，再运行 `scripts/ios-build.sh iphoneos release`。请勿提交描述文件、证书或设备标识。
+每次发版都会为 iOS / iPadOS 18 及以上生成一份通用的未签名真机包 `Omni-Library-iOS-arm64-unsigned.ipa`，列入 `SHA256SUMS`。下载后需自行签名才能安装。
+
+在 Apple 芯片 Mac 上安装 Xcode、Rust 和 Node.js 后运行 `npm ci`、`rustup target add aarch64-apple-ios-sim aarch64-apple-ios` 和 `rustup component add llvm-tools`。运行 `scripts/ios-sim.sh` 构建模拟器版本，或运行 `scripts/ios-build.sh ipa` 在 `target/` 生成未签名 IPA。真机开发需在 Xcode 登录自己的账号，将 `OMNI_DEVELOPMENT_TEAM`、`OMNI_DEVICE_UDID` 和独立的 `OMNI_BUNDLE_ID` 设为本机环境变量，再运行 `scripts/ios-build.sh iphoneos release`。请勿提交描述文件、证书或设备标识。
 
 ## 自部署
 

@@ -146,7 +146,6 @@ html.ios
     .ob-capsule,
     .ob-toolbar .ob-leading button,
     .ob-search,
-    .mh-search,
     .ob-toolbar > .ob-anchor > .ob-menu-trigger
   ) {
   height: 44px;
@@ -159,16 +158,13 @@ html.ios :is(.ob-capsule > button, .ob-capsule > .ob-anchor > button) {
 html.ios .ob-toolbar .ob-leading button {
   width: 44px;
 }
-html.ios :is(.ob-search, .mh-search) input {
+html.ios .ob-search input {
   min-height: 0;
   font-size: 17px;
 }
 html.ios .ob-menu button {
   min-height: 44px;
   font-size: 15px;
-}
-html.ios .ob-compact {
-  display: none;
 }
 @media (max-width: 670px) {
   html.ios .omni-browser {
@@ -198,14 +194,14 @@ html.ios .ob-compact {
     width: auto;
     padding: 0;
   }
-  html.ios .ob-toolbar :is(.ob-home, .ob-conn, .ob-views, .ob-sort, .ob-tools) {
+  html.ios .ob-toolbar :is(.ob-conn, .ob-views, .ob-sort, .ob-tools) {
     display: none;
   }
   html.ios .ob-toolbar .ob-compact {
     display: flex;
     margin-left: auto;
   }
-  html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+  html.ios .ob-toolbar .ob-search {
     flex: 0 0 100%;
     width: 100%;
     min-width: 0;
@@ -254,14 +250,16 @@ html.ios .ob-toolbar .ob-leading {
   min-width: 0;
   padding-inline: 0;
 }
+/* Icon buttons stay round. A label such as “服务端” widens its own hit area. */
 html.ios .ob-toolbar > button {
-  border-radius: 50%;
-  width: 44px;
+  border-radius: 22px;
+  min-width: 44px;
   height: 44px;
-  padding: 0;
+  padding: 0 12px;
+  flex-shrink: 0;
   background: var(--ob-button);
 }
-html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+html.ios .ob-toolbar .ob-search {
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -273,16 +271,16 @@ html.ios .ob-toolbar :is(.ob-search, .mh-search) {
   outline: 0;
   color: var(--sub);
 }
-html.ios .ob-toolbar :is(.ob-search, .mh-search):focus-within {
+html.ios .ob-toolbar .ob-search:focus-within {
   box-shadow: inset 0 0 0 1.5px var(--accent);
   background: color-mix(in srgb, var(--accent) 5%, var(--bg));
 }
-html.ios .ob-toolbar :is(.ob-search, .mh-search) > svg {
+html.ios .ob-toolbar .ob-search > svg {
   width: 18px;
   height: 18px;
   pointer-events: none;
 }
-html.ios .ob-toolbar :is(.ob-search, .mh-search) input[type='search'] {
+html.ios .ob-toolbar .ob-search input[type='search'] {
   appearance: none;
   -webkit-appearance: none;
   min-width: 0;
@@ -300,7 +298,7 @@ html.ios .ob-toolbar :is(.ob-search, .mh-search) input[type='search'] {
   box-shadow: none;
 }
 html.ios input[type='search']::-webkit-search-decoration,
-html.ios :is(.ob-search, .mh-search) input::-webkit-search-cancel-button {
+html.ios .ob-search input::-webkit-search-cancel-button {
   display: none;
 }
 html.ios .ob-toolbar button.touch-clear {
@@ -402,9 +400,9 @@ html.ios .place-heading p {
   html.ios .ob-toolbar .ob-leading {
     width: 44px;
   }
-  html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+  html.ios .ob-toolbar .ob-search {
     flex: 1;
-    min-width: 155px;
+    min-width: 205px;
     max-width: 330px;
     width: auto;
     height: 44px;
@@ -412,9 +410,6 @@ html.ios .place-heading p {
   html.ios .ob-toolbar .ob-drag {
     flex: 1 2 0;
     min-width: 0;
-  }
-  html.ios .mh .ob-toolbar {
-    flex-wrap: nowrap;
   }
   html.ios .ob-toolbar > strong {
     max-width: 20vw;
@@ -612,7 +607,7 @@ html.ios .place-heading p {
   html.ios .ob-toolbar .ob-drag {
     display: none;
   }
-  html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+  html.ios .ob-toolbar .ob-search {
     flex: 0 1 clamp(195px, 28vw, 306px);
     min-width: 165px;
   }
@@ -679,7 +674,6 @@ html.ios .omni-browser .ob-toolbar:has(.phone-find, .phone-find-open) {
   gap: 6px;
 }
 html.ios .ob-toolbar:has(.phone-find) .ob-compact {
-  order: 1;
   margin: 0;
 }
 html.ios .ob-toolbar:has(.phone-find) > strong {
@@ -702,7 +696,7 @@ html.ios .ob-toolbar .phone-find-open {
   width: 100%;
   min-width: 0;
 }
-html.ios .ob-toolbar .phone-find-open :is(.ob-search, .mh-search) {
+html.ios .ob-toolbar .phone-find-open .ob-search {
   flex: 1;
   min-width: 0;
   width: auto;

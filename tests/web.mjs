@@ -208,6 +208,14 @@ try {
     assert.equal(await p.locator('.location-card').count(), 0)
     await click('电子书')
   }
+  const viewport = p.viewportSize()
+  await p.setViewportSize({ width: 390, height: 844 })
+  await click('更多')
+  const bar = await p.locator('.ob-toolbar').boundingBox()
+  const field = await p.locator('.ob-toolbar input').boundingBox()
+  assert(field.y + field.height <= bar.y + bar.height, '搜索框不能被侧栏或内容区遮挡')
+  await click('首页')
+  await p.setViewportSize(viewport)
   await p.locator('.ob-tile').filter({ hasText: 'Field Notes' }).first().click()
   await click('编辑信息与刮削')
   const editor = p.locator('dialog')
@@ -280,7 +288,7 @@ try {
   await desktop.getByRole('button', { name: '电子书', exact: true }).click()
   await desktop.getByText('书库为空').waitFor()
   const press = (name) => desktop.getByRole('button', { name, exact: true }).click()
-  await press('媒体库')
+  await press('返回上一级')
   await press('切换媒体库')
   await press('自部署服务器')
   await desktop.getByLabel('服务端地址').fill(origin)
@@ -309,6 +317,32 @@ try {
   assert.deepEqual(readFileSync(localCopy), readFileSync(book))
   assert.equal((await rpc('bootstrap')).works.length, 2)
   assert.equal((await driver.dispatch('bootstrap')).works.length, 0)
+  // Reuse the connected Rust session with the iPad toolbar and real remote label.
+  const pad = await browser.newPage({
+    userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+    viewport: { width: 1376, height: 1032 },
+    hasTouch: true,
+    colorScheme: 'dark',
+  })
+  pad.setDefaultTimeout(8000)
+  await driver.attach(pad, errors, pick)
+  await pad.goto(origin)
+  await pad.getByRole('button', { name: '电子书', exact: true }).tap()
+  const connection = pad.locator('html.ios .ob-conn')
+  await connection.waitFor()
+  assert.equal(await connection.innerText(), '服务端')
+  for (const width of [1376, 1101]) {
+    await pad.setViewportSize({ width, height: 1032 })
+    const refresh = pad.getByRole('button', { name: '刷新书库' })
+    const box = await connection.boundingBox()
+    const next = await refresh.boundingBox()
+    await pad.locator('.ob-toolbar').screenshot({ path: '.build/verification/ipad-' + width + '.png' })
+    assert.equal(await connection.evaluate((b) => b.scrollWidth <= b.clientWidth), true, '服务端内容溢出按钮')
+    assert(box.x + box.width < next.x && next.width >= 44, '刷新书库需要独立的触控区域')
+  }
+  await connection.tap()
+  await pad.getByRole('button', { name: '断开并返回首页' }).waitFor()
+  await pad.close()
   await press('书库连接')
   await press('断开并返回首页')
   await press('本机媒体库')
@@ -361,7 +395,7 @@ try {
   await click('新工作室')
   await click('电子书')
   await p.locator('.ob-tile').filter({ hasText: '仅在新库' }).first().waitFor()
-  await click('媒体库')
+  await click('返回上一级')
   await click('切换云端库')
   await click('云端媒体库')
   await click('电子书')
@@ -371,7 +405,7 @@ try {
   if (process.platform === 'darwin') {
     // Both the home and the cloud are temporary, and the credential store is
     // process-local. Use real APFS encryption, HTTP and libgit2 via the fixture.
-    await press('媒体库')
+    await press('返回上一级')
     await press('切换媒体库')
     await press('新建本机媒体库')
     await desktop.getByLabel('媒体库名称').fill('配对试验')

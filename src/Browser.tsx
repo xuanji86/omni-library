@@ -1,14 +1,13 @@
 import { ToolbarSearch } from './ToolbarSearch'
 import { Ellipsis, LockKeyhole } from 'lucide-react'
 import { Server as ServerIcon, RefreshCw as RefreshIcon } from 'lucide-react'
-import { ios, iphone, remote } from './connection'
+import { desktop, ios, iphone, remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from 'react'
 import {
   AlignJustify,
   ArrowDown,
-  ArrowLeft,
   ArrowDownToLine,
   ArrowUp,
   BookMarked,
@@ -27,7 +26,6 @@ import {
   LayoutGrid,
   LibraryBig,
   List,
-  PanelLeft,
   RotateCcw,
   Settings,
   Star,
@@ -35,7 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Snapshot, Work } from './api'
-import { Cover } from './ui'
+import { Cover, ToolbarNavigation } from './ui'
 import {
   all,
   gridPlan,
@@ -65,7 +63,6 @@ type Props = {
   active: number
   children: ReactNode
   back: () => void
-  canBack: boolean
   copyLink: (id: number) => void
   edit: (w: Work) => void
   addVersion?: (w: Work) => void
@@ -533,7 +530,6 @@ export function Browser(p: Props) {
   const [f, set] = useState<Filters>(() => homeFilters(settings, works))
   const [seriesQuery, findSeries] = useState('')
   const [collapsed, collapse] = useState<string[]>([])
-  const search = useRef<HTMLInputElement>(null)
   const history = useRef<Filters[]>([])
   const lastSearch = useRef(0)
   const index = useMemo(() => indexWorks(works, settings.seriesOrder), [works, settings.seriesOrder])
@@ -594,8 +590,6 @@ export function Browser(p: Props) {
     history.current = []
   }, [homeKey])
   function back() {
-    // iOS navigation always has a parent: the library hub this shelf opened from.
-    if (ios && p.selected === null && !history.current.length) return display('hub')
     if (p.selected !== null || !history.current.length) {
       p.back()
       return
@@ -620,11 +614,6 @@ export function Browser(p: Props) {
         return
       }
       if (!e.metaKey && !e.ctrlKey) return
-      if (e.key.toLowerCase() === 'f') {
-        e.preventDefault()
-        search.current?.focus()
-        search.current?.select()
-      }
       if (e.key === '[' && p.selected === null && history.current.length) {
         e.preventDefault()
         e.stopImmediatePropagation()
@@ -715,53 +704,31 @@ export function Browser(p: Props) {
       )}
     </div>
   )
+  const bookNavigation = (
+    <>
+      <button disabled={p.selected === null && !history.current.length} onClick={back}>
+        <ChevronLeft />
+        {t('返回')}
+      </button>
+      <button onClick={home}>
+        <House />
+        {t('首页')}
+      </button>
+      <hr />
+    </>
+  )
   return (
-    <div
-      className={
-        'omni-browser' +
-        (side ? ' ob-side' : '') +
-        (p.selected !== null ? ' ob-detail' : '') +
-        (onMac ? ' ob-mac' : '')
-      }
-    >
+    <div className={'omni-browser' + (side ? ' ob-side' : '') + (p.selected !== null ? ' ob-detail' : '')}>
       <header className="ob-toolbar" data-tauri-drag-region>
-        <div className="ob-leading" data-tauri-drag-region>
-          <button
-            aria-label={t(side ? '隐藏边栏' : '显示边栏')}
-            title={t('切换边栏')}
-            onClick={() => showSide(!side)}
-          >
-            <PanelLeft />
-          </button>
-        </div>
-        {!ios && (
-          <button
-            className="book-up"
-            aria-label={t('返回上一级')}
-            title={t('返回上一级')}
-            onClick={() => display('hub')}
-          >
-            <ArrowLeft />
-          </button>
-        )}
-        <div className="ob-capsule">
-          <button
-            title={t('返回')}
-            aria-label={t('返回')}
-            disabled={!ios && !p.canBack && p.selected === null && !history.current.length}
-            data-ios-back
-            onClick={back}
-          >
-            <ChevronLeft />
-          </button>
-          <button className="ob-home" title={t('首页')} aria-label={t('首页')} onClick={home}>
-            <House />
-          </button>
-        </div>
-        <strong data-tauri-drag-region className="place-path" title={p.locationName + ' · ' + p.bookName}>
-          <span className="ob-loc">{p.locationName}　/　</span>
-          {t(p.bookName)}
-        </strong>
+        <ToolbarNavigation
+          t={t}
+          side={side}
+          toggle={() => showSide(!side)}
+          backLabel={t('返回上一级')}
+          back={() => display('hub')}
+          place={p.locationName}
+          title={t(p.bookName)}
+        />
         <button
           className="ob-conn"
           title={t('书库连接')}
@@ -771,12 +738,17 @@ export function Browser(p: Props) {
           <ServerIcon />
           {remote && t('服务端')}
         </button>
+        {p.lock && (
+          <button title={t('立即锁定')} aria-label={t('立即锁定')} onClick={p.lock}>
+            <LockKeyhole />
+            {t('立即锁定')}
+          </button>
+        )}
         {remote && !iphone && (
           <button title={t('刷新书库')} aria-label={t('刷新书库')} onClick={() => display('refresh')}>
             <RefreshIcon />
           </button>
         )}
-        <div className="ob-drag" data-tauri-drag-region />
         <div className="ob-capsule ob-views">
           {modes.map(([name, title, Icon]) => (
             <button
@@ -829,6 +801,7 @@ export function Browser(p: Props) {
             </button>
             {menu === 'manage' && (
               <div className="ob-menu">
+                {bookNavigation}
                 <button onClick={() => display('hub')}>{t('管理书库与索引…')}</button>
                 <button onClick={() => display('manual')}>{t('手动导入…')}</button>
                 {!ios && <button onClick={() => display('folder')}>{t('导入文件夹…')}</button>}
@@ -866,7 +839,7 @@ export function Browser(p: Props) {
             <Settings />
           </button>
         </div>
-        {ios && (
+        {(ios || !desktop) && (
           <div className="ob-capsule ob-compact">
             {!iphone && (
               <button aria-label={t('本地导入')} onClick={() => display('import')}>
@@ -885,6 +858,7 @@ export function Browser(p: Props) {
               </button>
               {menu === 'more' && (
                 <div className="ob-menu">
+                  {bookNavigation}
                   {iphone && (
                     <>
                       <button onClick={() => display('import')}>
@@ -935,6 +909,12 @@ export function Browser(p: Props) {
                     <span />
                     {t('手动导入…')}
                   </button>
+                  {!ios && (
+                    <button onClick={() => display('folder')}>
+                      <span />
+                      {t('导入文件夹…')}
+                    </button>
+                  )}
                   <button disabled={!result.rows.length} onClick={() => display('batch')}>
                     <span />
                     {t('批量刮削…')}
@@ -965,8 +945,6 @@ export function Browser(p: Props) {
           </div>
         )}
         <ToolbarSearch
-          className="ob-search"
-          inputRef={search}
           label={t('书名、作者或系列')}
           value={f.q}
           change={(q) => apply({ ...f, q }, true)}
@@ -976,22 +954,6 @@ export function Browser(p: Props) {
         <>
           <button className="ob-backdrop" onClick={() => showSide(false)} aria-label={t('收起边栏')} />
           <aside className="ob-sidebar">
-            <button
-              className="ob-shelf hub-entry"
-              title={t('打开媒体库')}
-              aria-label={t('媒体库')}
-              onClick={() => display('hub')}
-            >
-              <LibraryBig />
-              <span>{t('媒体库')}</span>
-              <em>›</em>
-            </button>
-            {p.lock && (
-              <button className="ob-shelf" onClick={p.lock}>
-                <LockKeyhole />
-                {t('立即锁定')}
-              </button>
-            )}
             <h4>{t('书架')}</h4>
             {shelves.map(([id, Icon]) => (
               <button

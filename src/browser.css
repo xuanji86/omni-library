@@ -79,7 +79,7 @@
 .ob-toolbar {
   grid-row: 1;
   grid-column: 1/-1;
-  z-index: 5;
+  z-index: 6; /* The open menu must stay above the overlay sidebar. */
   min-width: 0;
   display: flex;
   align-items: center;
@@ -90,16 +90,11 @@
 }
 .ob-leading {
   flex-shrink: 0;
-  width: max(52px, var(--ob-side));
+  width: 52px;
   display: flex;
   justify-content: end;
   padding-right: 8px;
   align-items: center;
-  height: 100%;
-}
-.ob-mac .ob-leading {
-  min-width: 128px;
-  padding-left: 82px;
 }
 .ob-toolbar > strong {
   margin-left: 5px;
@@ -113,7 +108,6 @@
   height: 100%;
 }
 .ob-capsule,
-.ob-toolbar .book-up,
 .ob-toolbar .ob-leading button,
 .ob-search,
 .ob-toolbar > .ob-anchor > .ob-menu-trigger {
@@ -138,7 +132,6 @@
   border-radius: 18px;
   padding: 0;
 }
-.ob-toolbar .book-up,
 .ob-toolbar .ob-leading button {
   width: 36px;
 }
@@ -189,6 +182,9 @@
   min-width: 0;
   flex: 1;
   padding: 0;
+}
+.ob-compact {
+  display: none;
 }
 .ob-anchor {
   position: relative;
@@ -243,7 +239,7 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   padding: 15px 14px 20px;
 }
 .ob-sidebar > * {
@@ -253,7 +249,10 @@
   font-size: 10px;
   color: var(--sub);
   font-weight: 600;
-  margin: 0;
+  margin: 4px 7px;
+}
+.ob-sidebar hr {
+  margin-block: 6px;
 }
 .ob-sidebar label {
   cursor: pointer;
@@ -741,6 +740,9 @@
   }
 }
 @media (max-width: 850px) {
+  .ob-leading {
+    width: auto;
+  }
   .omni-browser.ob-side {
     --ob-side: 0px;
   }
@@ -797,6 +799,27 @@
   }
   .ob-grid .ob-tiles {
     gap: 10px;
+  }
+}
+
+@media (max-width: 500px) {
+  html:not(.ios) .ob-toolbar > strong {
+    display: block;
+    flex: 1;
+    text-align: center;
+    max-width: none;
+    margin: 0;
+  }
+  html:not(.ios) .ob-toolbar .ob-loc,
+  html:not(.ios) .ob-toolbar:has(.ob-compact) :is(.ob-conn, .ob-sort, .ob-tools, .ob-views) {
+    display: none;
+  }
+  html:not(.ios) .ob-toolbar .ob-compact {
+    display: flex;
+  }
+  html:not(.ios) .ob-toolbar .ob-menu {
+    max-height: calc(100dvh - 60px);
+    overflow: auto;
   }
 }
 

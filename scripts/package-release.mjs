@@ -12,6 +12,7 @@ assert.equal(version, JSON.parse(readFileSync('package.json', 'utf8')).version)
 const win = 'desktop-x86_64-pc-windows-msvc'
 const linux = 'desktop-x86_64-unknown-linux-gnu'
 const files = {
+  'iOS-arm64-unsigned.ipa': 'ios-arm64/Omni-Library-iOS-arm64-unsigned.ipa',
   'Catalog-Kit.zip': 'catalog-kit/Omni-Library-Catalog-Kit.zip',
   'Windows-x64.exe': `${win}/nsis/Omni Library_${version}_x64-setup.exe`,
   'Windows-x64.msi': `${win}/msi/Omni Library_${version}_x64_en-US.msi`,

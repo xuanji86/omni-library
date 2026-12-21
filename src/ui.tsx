@@ -1,6 +1,49 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { X, BookOpen } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChevronLeft, PanelLeft, X } from 'lucide-react'
+import { ios } from './connection'
 import { coverUrl, Library, usePlace } from './api'
+
+export const BackIcon = ios ? ChevronLeft : ArrowLeft
+
+export function ToolbarNavigation({
+  t,
+  side,
+  toggle,
+  back,
+  backLabel,
+  busy,
+  place,
+  title,
+}: {
+  t: (key: string) => string
+  side: boolean
+  toggle: () => void
+  back: () => void
+  backLabel: string
+  busy?: boolean
+  place: string
+  title: string
+}) {
+  return (
+    <>
+      <div className="ob-leading" data-tauri-drag-region>
+        <button aria-label={t(side ? '隐藏边栏' : '显示边栏')} title={t('切换边栏')} onClick={toggle}>
+          <PanelLeft />
+        </button>
+      </div>
+      <div className="ob-capsule">
+        <button aria-label={backLabel} title={backLabel} disabled={busy} data-ios-back onClick={back}>
+          <BackIcon />
+        </button>
+      </div>
+      <strong className="place-path" data-tauri-drag-region title={place + ' · ' + title}>
+        <span className="ob-loc">{place}　/　</span>
+        {title}
+      </strong>
+      <div className="ob-drag" data-tauri-drag-region />
+    </>
+  )
+}
 
 export function Modal({
   title,

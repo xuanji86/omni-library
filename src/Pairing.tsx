@@ -1,9 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState, useRef } from 'react'
-import { ArrowLeft, Cloud, CloudDownload, LockKeyhole, GitBranch, RefreshCw, Plus, Check } from 'lucide-react'
+import { Cloud, CloudDownload, LockKeyhole, GitBranch, RefreshCw, Plus, Check } from 'lucide-react'
 import { cloudSpaces, selectSpace, remote, desktop, disconnect, open, confirm } from './connection'
 import { macPlayer } from './Cinema'
-import { Modal } from './ui'
+import { BackIcon, Modal } from './ui'
 import { lanMac } from './Share'
 import type { Visit, Place } from './Places'
 import { size, usePlace } from './api'
@@ -55,7 +55,7 @@ export function CloudPicker({ enter, auto }: { enter: (v: Visit) => void; auto: 
     <div className="place-page">
       <header className="place-bar">
         <button onClick={disconnect} data-ios-back>
-          <ArrowLeft />
+          <BackIcon />
           {desktop ? '断开并返回首页' : '退出登录'}
         </button>
         <span className="place-current">{lanMac() ? remote!.replace(/^https:\/\/|\.local:\d+$/g, '') : remote}</span>
