@@ -1,4 +1,4 @@
-import { remote } from './connection'
+import { ios, remote } from './connection'
 import { translator } from './i18n'
 import { useState } from 'react'
 import { FolderInput, ArchiveRestore, FileUp, Undo2 } from 'lucide-react'
@@ -179,7 +179,7 @@ export function DataPanel({
                   {t(name)}
                 </button>
               ))}
-              {!remote && (
+              {!remote && !ios && (
                 <button
                   onClick={() =>
                     run(() => invoke('local_file', { action: 'data', file: '', library, location }))

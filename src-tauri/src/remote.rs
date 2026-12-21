@@ -61,6 +61,19 @@ impl Remote {
         Ok((c.origin.clone(), c.token.clone()))
     }
 
+    /// A connection made elsewhere, such as to a paired Mac with a pinned
+    /// certificate. Replaces any current connection.
+    #[cfg(target_os = "ios")]
+    pub fn install(&self, origin: String, token: String, client: Client) -> Result<(), String> {
+        *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
+            space: "primary".into(),
+            origin,
+            token,
+            client,
+        });
+        Ok(())
+    }
+
     // Pin a playing stream to the authenticated connection it started on.
     pub fn snapshot(&self, origin: &str) -> Result<Self, String> {
         let conn = self
@@ -123,7 +136,8 @@ impl Remote {
             .get(header::CONTENT_TYPE)
             .ok_or(ERROR)?
             .clone();
-        if !mime.to_str()?.starts_with("audio/") {
+        let kind = mime.to_str()?;
+        if !kind.starts_with("audio/") && !kind.starts_with("video/") {
             return Err(ERROR.into());
         }
         let mut body = vec![];
@@ -207,7 +221,7 @@ impl Remote {
                 current.space = id.into();
                 return Ok(Value::Null);
             }
-            "spaces" | "rpc" | "upload" | "download" => {}
+            "spaces" | "rpc" | "upload" | "download" | "privacy" => {}
             _ => return Err("无效操作".into()),
         }
         let c = self
@@ -217,7 +231,8 @@ impl Remote {
             .clone()
             .ok_or("服务已断开，请重新连接")?;
         if req["address"] != c.origin
-            || (kind != "spaces" && req["space"].as_str().unwrap_or("primary") != c.space)
+            || (!matches!(kind, "spaces" | "privacy")
+                && req["space"].as_str().unwrap_or("primary") != c.space)
         {
             return Err("服务端已切换，请重新打开".into());
         }

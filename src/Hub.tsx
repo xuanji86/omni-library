@@ -15,6 +15,7 @@ import { invoke } from '@tauri-apps/api/core'
 import {
   Archive,
   ArrowLeft,
+  ChevronLeft,
   BookOpen,
   Check,
   ChevronRight,
@@ -42,7 +43,7 @@ import {
   X,
 } from 'lucide-react'
 import { useApi, usePlace, confirm, open, save, size, type Snapshot } from './api'
-import { desktop, mediaFile, remote, stream, forgetFiles, picked } from './connection'
+import { desktop, ios, mediaFile, mediaURL, remote, stream, forgetFiles, picked } from './connection'
 import { Cover, Modal } from './ui'
 import { gridPlan, visibleRows } from './query'
 import { translator } from './i18n'
@@ -335,6 +336,7 @@ function Player({
   notify: (s: string) => void
 }) {
   const api = useApi()
+  const location = usePlace()
   const native = useNativeAudio(t)
   const [url, setURL] = useState('')
   const playhead = useRef<HTMLMediaElement | null>(null)
@@ -362,7 +364,8 @@ function Player({
   async function start() {
     try {
       fail(false)
-      if (desktop)
+      if (ios) {transport.start();setURL(mediaURL(location, file))}
+      else if (desktop)
         native.start(
           file,
           file.position,
@@ -897,7 +900,7 @@ export function Hub({
               : {}),
             shelf: target.id,
             path,
-            copy: !!remote || copy,
+            copy: ios || !!remote || copy,
             sidecars: local,
             work: modal === 'version' ? work?.id : undefined,
             chapter: modal === 'version' && spoken ? file?.chapter : undefined,
@@ -957,7 +960,7 @@ export function Hub({
     if (!list.length) throw Error(t('没有找到适合当前库的媒体文件'))
     if (dest.kind === 'audiobook') list.sort((a, b) => compare.compare(basename(a), basename(b)))
     pick(list)
-    manage(!!remote)
+    manage(ios || !!remote)
     start(append ? 'version' : 'import')
   }
   useEffect(() => {
@@ -1061,16 +1064,18 @@ export function Hub({
             aria-label={t('返回资源类型')}
             title={t('返回资源类型')}
             disabled={busy}
+            data-ios-back
             onClick={() => {
               remember()
               back()
             }}
           >
-            <ArrowLeft />
+            {ios ? <ChevronLeft /> : <ArrowLeft />}
           </button>
         </div>
         <strong className="place-path" data-tauri-drag-region title={place + ' · ' + title}>
-          {place}　/　{title}
+          <span className="ob-loc">{place}　/　</span>
+          {title}
         </strong>
         <div className="ob-drag" data-tauri-drag-region />
         {macPlayer && !remote && (
@@ -1298,7 +1303,7 @@ export function Hub({
               </button>
             </>
           )}
-          {media && (
+          {media && !ios && (
             <button
               onClick={() => selectFiles(false, true)}
               aria-label={t('导入媒体文件夹')}
@@ -1680,7 +1685,7 @@ export function Hub({
                       {!manager &&
                         !file.cloudOnly &&
                         lib.kind !== 'comic' &&
-                        (!desktop || audio(lib.kind)) && (
+                        (!desktop || ios || audio(lib.kind)) && (
                           <PlaybackSlot
                             id={file.id}
                             work={work.id}
@@ -1763,7 +1768,7 @@ export function Hub({
                             }}
                           />
                         </PlaybackSlot>
-                      ) : (
+                      ) : ios && !remote ? null : (
                         <button
                           onClick={() =>
                             mediaFile(
@@ -1778,6 +1783,7 @@ export function Hub({
                         </button>
                       )}
                       {desktop &&
+                        !ios &&
                         !macPlayer &&
                         !remote &&
                         (lib.kind === 'movie' || lib.kind === 'episode') && (
@@ -1814,7 +1820,7 @@ export function Hub({
                           {t('重新定位')}
                         </button>
                       )}
-                      {!remote && (
+                      {!remote && !ios && (
                         <button
                           title={t('在文件夹中显示')}
                           onClick={() => mediaFile(location, file.id, '', true).catch((e) => warn(String(e)))}
@@ -1980,7 +1986,7 @@ export function Hub({
                       <small>{t('匹配到明确番号才联网。仅向匹配来源发送番号，原文件不会上传。')}</small>
                     </>
                   )}
-                  {!remote ? (
+                  {!remote && !ios ? (
                     <label className="mh-check">
                       <input type="checkbox" checked={copy} onChange={(e) => manage(e.target.checked)} />
                       {t('复制到媒体库')}

@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { version } from '../package.json'
-import { desktop } from './connection'
+import { desktop as shell, ios } from './connection'
+// iOS updates come from the App Store or TestFlight.
+const desktop = shell && !ios
 import { translator } from './i18n'
 import { Modal } from './ui'
 

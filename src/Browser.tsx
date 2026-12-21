@@ -1,6 +1,6 @@
-import { LockKeyhole } from 'lucide-react'
+import { Ellipsis, LockKeyhole } from 'lucide-react'
 import { Server as ServerIcon, RefreshCw as RefreshIcon } from 'lucide-react'
-import { remote } from './connection'
+import { ios, remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from 'react'
@@ -523,7 +523,7 @@ function useSeriesDrag() {
   return { moved, start }
 }
 
-type Menu = 'sort' | 'manage' | { x: number; y: number; book: Work }
+type Menu = 'sort' | 'manage' | 'more' | { x: number; y: number; book: Work }
 export function Browser(p: Props) {
   const { works, settings, shelf, trash, languages } = p.data
   const t = translator(settings.locale)
@@ -594,6 +594,8 @@ export function Browser(p: Props) {
     history.current = []
   }, [homeKey])
   function back() {
+    // iOS navigation always has a parent: the library hub this shelf opened from.
+    if (ios && p.selected === null && !history.current.length) return display('hub')
     if (p.selected !== null || !history.current.length) {
       p.back()
       return
@@ -688,7 +690,13 @@ export function Browser(p: Props) {
       ) : (
         <>
           <h2>{t('书库为空')}</h2>
-          <p>{t('拖入 EPUB、PDF 或文件夹，也可以先导入书目数据包。')}</p>
+          <p>
+            {t(
+              ios
+                ? '从“文件”导入 EPUB 或 PDF，也可以先导入书目数据包。'
+                : '拖入 EPUB、PDF 或文件夹，也可以先导入书目数据包。',
+            )}
+          </p>
           <div className="line">
             <button className="primary" onClick={() => display('import')}>
               <ArrowDownToLine />
@@ -726,31 +734,38 @@ export function Browser(p: Props) {
             <PanelLeft />
           </button>
         </div>
-        <button
+        {!ios && <button
           className="book-up"
           aria-label={t('返回上一级')}
           title={t('返回上一级')}
           onClick={() => display('hub')}
         >
           <ArrowLeft />
-        </button>
+        </button>}
         <div className="ob-capsule">
           <button
             title={t('返回')}
             aria-label={t('返回')}
-            disabled={!p.canBack && p.selected === null && !history.current.length}
+            disabled={!ios && !p.canBack && p.selected === null && !history.current.length}
+            data-ios-back
             onClick={back}
           >
             <ChevronLeft />
           </button>
-          <button title={t('首页')} aria-label={t('首页')} onClick={home}>
+          <button className="ob-home" title={t('首页')} aria-label={t('首页')} onClick={home}>
             <House />
           </button>
         </div>
         <strong data-tauri-drag-region className="place-path" title={p.locationName + ' · ' + p.bookName}>
-          {p.locationName}　/　{t(p.bookName)}
+          <span className="ob-loc">{p.locationName}　/　</span>
+          {t(p.bookName)}
         </strong>
-        <button title={t('书库连接')} aria-label={t('书库连接')} onClick={() => display('connection')}>
+        <button
+          className="ob-conn"
+          title={t('书库连接')}
+          aria-label={t('书库连接')}
+          onClick={() => display('connection')}
+        >
           <ServerIcon />
           {remote && t('服务端')}
         </button>
@@ -773,7 +788,7 @@ export function Browser(p: Props) {
             </button>
           ))}
         </div>
-        <div className="ob-anchor">
+        <div className="ob-anchor ob-sort">
           <button
             className="ob-menu-trigger"
             aria-label={t('排序方式')}
@@ -799,7 +814,7 @@ export function Browser(p: Props) {
             </div>
           )}
         </div>
-        <div className="ob-capsule">
+        <div className="ob-capsule ob-tools">
           <div className="ob-anchor">
             <button
               className="ob-menu-trigger"
@@ -814,7 +829,7 @@ export function Browser(p: Props) {
               <div className="ob-menu">
                 <button onClick={() => display('hub')}>{t('管理书库与索引…')}</button>
                 <button onClick={() => display('manual')}>{t('手动导入…')}</button>
-                <button onClick={() => display('folder')}>{t('导入文件夹…')}</button>
+                {!ios && <button onClick={() => display('folder')}>{t('导入文件夹…')}</button>}
                 <button disabled={!result.rows.length} onClick={() => display('batch')}>
                   {t('批量刮削…')}
                 </button>
@@ -849,6 +864,79 @@ export function Browser(p: Props) {
             <Settings />
           </button>
         </div>
+        {ios && (
+          <div className="ob-capsule ob-compact">
+            <button aria-label={t('本地导入')} onClick={() => display('import')}>
+              <ArrowDownToLine />
+            </button>
+            <div className="ob-anchor">
+              <button
+                className="ob-menu-trigger"
+                aria-label={t('更多')}
+                aria-expanded={menu === 'more'}
+                onClick={() => pop(menu === 'more' ? null : 'more')}
+              >
+                <Ellipsis />
+                {p.active > 0 && <sup>{p.active}</sup>}
+              </button>
+              {menu === 'more' && (
+                <div className="ob-menu">
+                  {modes.map(([name, title]) => (
+                    <button key={name} onClick={() => p.saveView({ layout: name })}>
+                      {mode === name ? <Check /> : <span />}
+                      {t(title)}
+                    </button>
+                  ))}
+                  <hr />
+                  {Object.entries(sortNames).map(([kind, name]) => (
+                    <button key={kind} onClick={() => update({ sort: kind })}>
+                      {f.sort === kind ? <Check /> : <span />}
+                      {t(name)}
+                    </button>
+                  ))}
+                  <button onClick={() => update({ descending: !f.descending })}>
+                    <span />
+                    {t(f.descending ? '切换为升序' : '切换为降序')}
+                  </button>
+                  <hr />
+                  <button onClick={() => display('jobs')}>
+                    <span />
+                    {t('下载中心')}
+                    {p.active > 0 && ' · ' + p.active}
+                  </button>
+                  <button onClick={() => display('connection')}>
+                    <span />
+                    {t('书库连接')}
+                  </button>
+                  <button onClick={() => display('hub')}>
+                    <span />
+                    {t('管理书库与索引…')}
+                  </button>
+                  <button onClick={() => display('manual')}>
+                    <span />
+                    {t('手动导入…')}
+                  </button>
+                  <button disabled={!result.rows.length} onClick={() => display('batch')}>
+                    <span />
+                    {t('批量刮削…')}
+                  </button>
+                  <button onClick={() => display('catalog')}>
+                    <span />
+                    {t('书目数据包…')}
+                  </button>
+                  <button onClick={() => display('sources')}>
+                    <span />
+                    {t('管理下载源…')}
+                  </button>
+                  <button onClick={() => display('settings')}>
+                    <span />
+                    {t('书库设置')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         <label className="ob-search">
           <Search />
           <input
@@ -1045,7 +1133,7 @@ export function Browser(p: Props) {
               </button>
             ))}
           </div>
-          <button onClick={() => apply(all)}>{t('清除全部')}</button>
+          {(!!filters.length || !!f.q) && <button onClick={() => apply(all)}>{t('清除全部')}</button>}
           <span aria-live="polite">{bookCount(result.rows.length, t)}</span>
         </div>
         <Grid

@@ -8,6 +8,7 @@
   "本机 · 离线可用": "Local · available offline",
   "不可用 · 接入原存储后重试": "Unavailable · reconnect the original drive",
   "打开这台电脑上的资料，或连接自己的服务器。": "Open a local library or connect to your own server.",
+  "打开这台设备上的资料，或连接自己的服务器。": "Open a local library or connect to your own server.",
   "自部署服务器": "Self-hosted server",
   "通过地址和访问令牌连接": "Connect with an address and access token",
   "媒体库名称": "Library name",

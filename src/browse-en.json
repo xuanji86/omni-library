@@ -25,6 +25,8 @@
   "当前书目版本": "Catalog version",
   "手动入库": "Manually add to library",
   "拖入 EPUB、PDF 或文件夹，也可以先导入书目数据包。": "Drop EPUBs, PDFs or folders here, or start by importing a catalog.",
+  "从“文件”导入 EPUB 或 PDF，也可以先导入书目数据包。": "Import EPUBs or PDFs from Files, or start by importing a catalog.",
+  "更多": "More",
   "收起边栏": "Close Sidebar",
   "数据库管理": "Manage Database",
   "数据库管理…": "Manage Database…",

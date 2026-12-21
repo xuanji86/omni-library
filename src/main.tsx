@@ -1,5 +1,5 @@
 import { PlaybackPlace, playingAt, stopPlayback } from './Playback'
-import { desktop, remote, initialize, disconnect, selectSpace, picked, forgetFiles } from './connection'
+import { desktop, ios, remote, initialize, disconnect, selectSpace, picked, forgetFiles } from './connection'
 import { useUpdates, UpdatePrompt } from './Updates'
 import { ConnectionPanel } from './ConnectionPanel'
 import { listen } from '@tauri-apps/api/event'
@@ -12,6 +12,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link'
 import { LibraryBig } from 'lucide-react'
 import './style.css'
+import './ios.css'
+import { adoptTouch } from './ios'
 import {
   useLibrary,
   Library,
@@ -33,6 +35,8 @@ import { Inspector, codeOf } from './Detail'
 import { DataPanel } from './DataPanels'
 
 import { CloudPicker, pair } from './Pairing'
+import { PairPrompt } from './Share'
+import { macPlayer } from './Cinema'
 import { Start, Categories, locations, type Visit } from './Places'
 import { PlaceContext, useApi } from './api'
 import { Hub, type HubView, type Kind, type Data, type BookRoute } from './Hub'
@@ -641,6 +645,7 @@ function Root() {
     )
   return (
     <PrivateContext.Provider value={access}>
+      {macPlayer && <PairPrompt />}
       {visit ? (
         <PlaybackPlace.Provider value={visit.place.id}>
           <PlaceContext.Provider value={visit.session}>
@@ -696,6 +701,7 @@ try {
 } catch {
   /* fall back to the bundled theme */
 }
+if (ios) adoptTouch()
 const root = createRoot(document.getElementById('root')!)
 initialize().then(
   () => root.render(<Root />),

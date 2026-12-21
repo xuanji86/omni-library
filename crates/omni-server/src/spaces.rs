@@ -26,15 +26,6 @@ pub(super) type Fleet = Arc<Cloud>;
 fn valid(key: &str) -> bool {
     key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn server(rt: Runtime) -> Shared {
-    Arc::new(Server {
-        files: Default::default(),
-        rt,
-        transfers: tokio::sync::Semaphore::new(3),
-        history: Default::default(),
-        streams: Default::default(),
-    })
-}
 impl Cloud {
     pub fn new(rt: Runtime, token: String) -> omni_core::Result<Fleet> {
         let root = rt.home.join("CloudSpaces");
@@ -65,7 +56,7 @@ impl Cloud {
             root,
             auth: format!("Bearer {token}").into_bytes(),
             entries: Mutex::new(entries),
-            live: Mutex::new(HashMap::from([("primary".into(), server(rt))])),
+            live: Mutex::new(HashMap::from([("primary".into(), Server::new(rt))])),
         }))
     }
     fn dir(&self, id: &str) -> Result<PathBuf> {
@@ -95,7 +86,7 @@ impl Cloud {
         let rt =
             Runtime::new(self.dir(id)?, self.root.join(".desktop-only")).map_err(|_| fail())?;
         rt.request("bootstrap", json!({})).map_err(user)?;
-        let v = server(rt);
+        let v = Server::new(rt);
         cache.insert(id.into(), v.clone());
         Ok(v)
     }
@@ -202,23 +193,10 @@ impl Cloud {
         Ok(result)
     }
 }
-pub(super) async fn select(
-    State(cloud): State<Fleet>,
-    mut req: Request,
-    next: Next,
-) -> Result<Response> {
-    let id = match req.headers().get("x-omni-space") {
-        Some(s) => s.to_str().map_err(|_| bad())?,
-        None => req
-            .uri()
-            .query()
-            .and_then(|q| q.strip_prefix("space="))
-            .unwrap_or("primary"),
+impl Source for Cloud {
+    fn open(&self, space: &str, _: Option<&Caller>) -> Result<Shared> {
+        self.ordinary(space)
     }
-    .to_owned();
-    let s = thread(move || cloud.ordinary(&id)).await?;
-    req.extensions_mut().insert(s);
-    Ok(next.run(req).await)
 }
 pub(super) async fn manage(State(s): State<Fleet>, Json(a): Json<Value>) -> Result<Json<Value>> {
     thread(move || s.edit(a).map(Json)).await

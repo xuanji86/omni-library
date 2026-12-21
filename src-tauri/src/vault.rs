@@ -148,30 +148,7 @@ impl Vault {
                 active: Instant::now(),
             }
         } else {
-            let mut data = Zeroizing::new(Vec::new());
-            File::open(path)
-                .map_err(|_| "请先设置密码")?
-                .take(65 * 1024 * 1024)
-                .read_to_end(&mut data)?;
-            if !data.starts_with(MAGIC) || data.len() < 54 {
-                return Err("加密目录损坏".into());
-            }
-            let salt: [u8; 16] = data[10..26].try_into()?;
-            let iv: [u8; 12] = data[26..38].try_into()?;
-            let key = derive(&password, &salt)?;
-            let plain = aead(key.as_ref())?
-                .open_in_place(
-                    Nonce::assume_unique_for_key(iv),
-                    Aad::from(MAGIC),
-                    &mut data[38..],
-                )
-                .map_err(|_| "密码不正确或加密目录损坏")?;
-            Open {
-                key,
-                salt,
-                entries: serde_json::from_slice(plain)?,
-                active: Instant::now(),
-            }
+            open_catalog(&path, &password)?
         };
         let mut state = self.0.lock().unwrap();
         if state.epoch != epoch {
@@ -428,6 +405,44 @@ impl Read for Reader {
     }
 }
 
+fn open_catalog(path: &Path, password: &str) -> Result<Open> {
+    let mut data = Zeroizing::new(Vec::new());
+    File::open(path)
+        .map_err(|_| "请先设置密码")?
+        .take(65 * 1024 * 1024)
+        .read_to_end(&mut data)?;
+    if !data.starts_with(MAGIC) || data.len() < 54 {
+        return Err("加密目录损坏".into());
+    }
+    let salt: [u8; 16] = data[10..26].try_into()?;
+    let iv: [u8; 12] = data[26..38].try_into()?;
+    let key = derive(password, &salt)?;
+    let plain = aead(key.as_ref())?
+        .open_in_place(
+            Nonce::assume_unique_for_key(iv),
+            Aad::from(MAGIC),
+            &mut data[38..],
+        )
+        .map_err(|_| "密码不正确或加密目录损坏")?;
+    Ok(Open {
+        key,
+        salt,
+        entries: serde_json::from_slice(plain)?,
+        active: Instant::now(),
+    })
+}
+/// Check the private-area password for a paired device. Opens nothing on
+/// this Mac and leaves its own unlock state alone.
+pub fn verify(home: &Path, password: &str) -> Result<()> {
+    if password.is_empty() || password.len() > 1024 {
+        return Err("请输入密码".into());
+    }
+    open_catalog(&root(home).join("catalog"), password).map(drop)
+}
+pub fn configured(home: &Path) -> bool {
+    root(home).join("catalog").is_file()
+}
+pub const IDLE: Duration = TIMEOUT;
 pub fn root(home: &Path) -> PathBuf {
     home.join("Private")
 }

@@ -2,8 +2,8 @@ import { useTransport } from './Playback'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useNativeAudio } from './NativeAudio'
 import { CirclePlay, SkipBack, SkipForward, Volume2 } from 'lucide-react'
-import { useApi, size } from './api'
-import { desktop, stream } from './connection'
+import { useApi, usePlace, size } from './api'
+import { desktop, ios, mediaURL, stream } from './connection'
 import type { Asset, Item } from './Hub'
 
 // Persist in event order even across a quick close and reopen of the inspector.
@@ -21,6 +21,7 @@ type Props = {
 
 export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const api = useApi()
+  const location = usePlace()
   const transport = useTransport()
   const latest = useRef({ select, change, notify })
   latest.current = { select, change, notify }
@@ -96,7 +97,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     lastPosition.current = -1
     now(a)
     latest.current.select(a.id)
-    if (!desktop) transport.start()
+    if (ios || !desktop) transport.start()
     activate(true)
     fail('')
     function failed() {
@@ -138,7 +139,8 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
         if (ticket === generation.current && !el.error) fail(t('请点击播放控件继续收听。'))
       })
     }
-    if (desktop) {
+    if (ios) load(mediaURL(location, a))
+    else if (desktop) {
       native.start(a, offset, (value) => save(a, value), ended, failed)
       lastPosition.current = -1
     } else {
@@ -185,7 +187,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
           >
             <SkipBack />
           </button>
-          {desktop ? (
+          {desktop && !ios ? (
             native.controls
           ) : (
             <audio

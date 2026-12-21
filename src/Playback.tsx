@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { PlaceContext, usePlace } from './api'
-import { desktop } from './connection'
+import { desktop, ios } from './connection'
 import './playback.css'
 
 type Command = { ticket: string; action: string; value: number }
@@ -16,7 +16,7 @@ type Info = {
   next?: boolean
   video?: boolean
 }
-const mac = desktop && /Mac/.test(navigator.platform)
+const mac = desktop && !ios && /Mac/.test(navigator.platform)
 export const PlaybackPlace = createContext('')
 const Context = createContext<Transport | null>(null)
 let owner: Transport | undefined

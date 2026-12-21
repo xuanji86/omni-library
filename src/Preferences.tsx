@@ -1,7 +1,7 @@
 import { LocalSettings } from './Private'
 import { macPlayer } from './Cinema'
 import { UpdateSettings, type useUpdates } from './Updates'
-import { desktop, remote } from './connection'
+import { desktop, ios, remote } from './connection'
 import { translator } from './i18n'
 import { useMemo, useState } from 'react'
 import {
@@ -316,7 +316,7 @@ export function Preferences({
                   onUnlock={() => panel('hub')}
                 />
               )}
-              {desktop && (
+              {desktop && !ios && (
                 <UpdateSettings
                   updates={updates}
                   dirty={!!changed.length}

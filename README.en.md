@@ -84,6 +84,12 @@ The update prompt waits until editing and downloads finish. Choose Download and 
 
 **The two libraries are independent.** Connecting does not upload local books, sources, reading history or Keychain entries. Changes made while connected go to the server. Network failures never redirect writes to the local library. Disconnect or restart the desktop app to return to local mode.
 
+## Connect an iPhone or iPad to a Mac
+
+On the same local network, enable LAN sharing on the Mac library picker. It starts off by default. Allow local network access on your mobile device and select the Mac from the home screen. Approve only when both six-digit codes match. Paired devices can browse and edit local libraries and download or stream managed and referenced media. Hidden libraries require separate unlocking. The private vault and encrypted paired libraries are excluded. You can revoke access on the Mac. Files already downloaded stay on the device.
+
+The mobile project targets iOS and iPadOS 18 or later. Personal builds are excluded from Releases. On an Apple silicon Mac with Xcode, Rust and Node.js, run `npm ci`, `rustup target add aarch64-apple-ios-sim aarch64-apple-ios` and `rustup component add llvm-tools`. Use `scripts/ios-sim.sh` for Simulator. For development signing, sign in to Xcode, set `OMNI_DEVELOPMENT_TEAM`, `OMNI_DEVICE_UDID` and a unique `OMNI_BUNDLE_ID` locally, then run `scripts/ios-build.sh iphoneos release`. Keep provisioning profiles, credentials and device identifiers out of Git.
+
 ## Self-hosting
 
 Run these commands from the repository root. Compose creates a separate data volume and publishes the service on loopback only.

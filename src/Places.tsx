@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   FolderOpen,
@@ -15,6 +16,8 @@ import {
   LockKeyhole,
   MoreHorizontal,
   Monitor,
+  Smartphone,
+  Tablet,
   Plus,
   RefreshCw,
   Search,
@@ -23,8 +26,9 @@ import {
 } from 'lucide-react'
 import logo from '../src-tauri/icons/128x128.png'
 import { ConnectionPanel } from './ConnectionPanel'
-import { desktop, open, remote } from './connection'
+import { desktop, ios, open, remote } from './connection'
 import { Modal } from './ui'
+import { LanLock, NearbyMacs, ShareButton } from './Share'
 import { macPlayer } from './Cinema'
 import { usePrivate, Password, LocalSettings } from './Private'
 import { privateKind, kinds, types, type Kind, type Data, type BookRoute } from './Hub'
@@ -85,6 +89,7 @@ function Brand() {
     </div>
   )
 }
+const device = !ios ? Monitor : /iPhone|iPod/.test(navigator.userAgent) ? Smartphone : Tablet
 export function Start({ enter }: { enter: (visit: Visit) => void }) {
   const t = tr()
   const [pairs, setPairs] = useState<Paired[]>([]),
@@ -198,13 +203,14 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
         <button disabled={busy} title={t('刷新')} aria-label={t('刷新')} onClick={refresh}>
           <RefreshCw />
         </button>
+        {macPlayer && <ShareButton />}
         <Privacy />
       </header>
       <main className="place-body">
         <div className="place-heading">
           <div>
             <h1>{t('选择媒体库')}</h1>
-            <p>{t('打开这台电脑上的资料，或连接自己的服务器。')}</p>
+            <p>{t(ios ? '打开这台设备上的资料，或连接自己的服务器。' : '打开这台电脑上的资料，或连接自己的服务器。')}</p>
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -224,7 +230,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
           {places
             ?.filter((p) => !p.removed)
             .map((p, i) => {
-              const Icon = p.online ? (p.managed ? Monitor : HardDrive) : Unplug
+              const Icon = p.online ? (p.managed ? device : HardDrive) : Unplug
               return (
                 <div className="location-slot" key={p.id}>
                   <button
@@ -313,6 +319,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
           )}
         </div>
         {!places && !error && <small>{t('正在载入…')}</small>}
+        {ios && <NearbyMacs />}
       </main>
       {pairing && (
         <PairForm
@@ -446,9 +453,9 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
                     <button type="button" disabled={busy} onClick={() => action('capacity', form)}>
                       查看占用
                     </button>
-                    <button type="button" disabled={busy} onClick={() => action('relocate', form)}>
+                    {!ios && <button type="button" disabled={busy} onClick={() => action('relocate', form)}>
                       迁移库目录…
-                    </button>
+                    </button>}
                     <button type="button" disabled={busy} onClick={() => action('detach', form)}>
                       从首页移除
                     </button>
@@ -473,7 +480,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
                     整库备份到云端…
                   </button>
                 ))}
-              {form === 'new' && (
+              {form === 'new' && !ios && (
                 <>
                   <label>
                     {t('存储位置')}
@@ -559,8 +566,8 @@ export function Categories({
   return (
     <div className="place-page">
       <header className="place-bar" data-tauri-drag-region>
-        <button onClick={back} aria-label={exit} title={exit}>
-          <ArrowLeft />
+        <button onClick={back} aria-label={exit} title={exit} data-ios-back>
+          {ios ? <ChevronLeft /> : <ArrowLeft />}
           {exit}
         </button>
         <span className="place-current">{visit.place.name}</span>
@@ -569,6 +576,7 @@ export function Categories({
         <button onClick={retry} title={t('刷新')} aria-label={t('刷新')}>
           <RefreshCw />
         </button>
+        {remote && <LanLock changed={retry} />}
         <Privacy />
       </header>
       <main className="place-body">

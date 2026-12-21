@@ -14,7 +14,7 @@ ARG TARGETARCH
 COPY Cargo.* ./
 COPY crates crates
 COPY src-tauri/Cargo.toml src-tauri/
-RUN set -eu; mkdir src-tauri/src; touch src-tauri/src/main.rs; \
+RUN set -eu; mkdir src-tauri/src; touch src-tauri/src/main.rs src-tauri/src/lib.rs; \
     case "$TARGETARCH" in amd64) arch=x86_64;; arm64) arch=aarch64;; *) exit 1;; esac; \
     target="$arch-unknown-linux-gnu"; \
     if [ "$TARGETARCH" != "$(dpkg --print-architecture)" ]; then \

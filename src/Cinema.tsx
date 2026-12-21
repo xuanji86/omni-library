@@ -20,11 +20,11 @@ import {
   Subtitles,
   SkipForward,
 } from 'lucide-react'
-import { desktop, open } from './connection'
+import { desktop, ios, open } from './connection'
 import { Modal } from './ui'
 import './cinema.css'
 
-export const macPlayer = desktop && /Mac/.test(navigator.platform)
+export const macPlayer = desktop && !ios && /Mac/.test(navigator.platform)
 type T = (s: string) => string
 type Plugin = { installed: boolean; present: boolean; version: string; bytes: number }
 const plugin = (action: string) => invoke<Plugin>('video_plugin', { action })

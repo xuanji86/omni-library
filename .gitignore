@@ -72,3 +72,13 @@
 !/tests/fixtures/sample.omniindex
 
 !/src-tauri/src/surface.m
+!/scripts/ios-sim.sh
+!/src-tauri/icons/omni-ios.svg
+!/src-tauri/gen/
+!/src-tauri/gen/apple/
+!/src-tauri/gen/apple/**
+/src-tauri/gen/apple/.tauri/
+/src-tauri/gen/apple/Pods/
+!/src-tauri/Info.plist
+
+!/scripts/ios-build.sh

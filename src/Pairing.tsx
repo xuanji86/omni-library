@@ -4,6 +4,7 @@ import { ArrowLeft, Cloud, CloudDownload, LockKeyhole, GitBranch, RefreshCw, Plu
 import { cloudSpaces, selectSpace, remote, desktop, disconnect, open, confirm } from './connection'
 import { macPlayer } from './Cinema'
 import { Modal } from './ui'
+import { lanMac } from './Share'
 import type { Visit, Place } from './Places'
 import { size, usePlace } from './api'
 import './pairing.css'
@@ -53,11 +54,11 @@ export function CloudPicker({ enter, auto }: { enter: (v: Visit) => void; auto: 
   return (
     <div className="place-page">
       <header className="place-bar">
-        <button onClick={disconnect}>
+        <button onClick={disconnect} data-ios-back>
           <ArrowLeft />
           {desktop ? '断开并返回首页' : '退出登录'}
         </button>
-        <span className="place-current">{remote}</span>
+        <span className="place-current">{lanMac() ? remote!.replace(/^https:\/\/|\.local:\d+$/g, '') : remote}</span>
         <span className="grow" />
         <button onClick={() => load()} disabled={busy} aria-label="刷新">
           <RefreshCw />
@@ -66,8 +67,8 @@ export function CloudPicker({ enter, auto }: { enter: (v: Visit) => void; auto: 
       <main className="place-body">
         <div className="place-heading">
           <div>
-            <h1>云端媒体库</h1>
-            <p>普通库可直接浏览。配对库需要桌面端解锁。</p>
+            <h1>{lanMac() ? '选择媒体库' : '云端媒体库'}</h1>
+            {!lanMac() && <p>普通库可直接浏览。配对库需要桌面端解锁。</p>}
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -89,11 +90,13 @@ export function CloudPicker({ enter, auto }: { enter: (v: Visit) => void; auto: 
                       ? '加密配对 · 在本机重建'
                       : '加密配对 · 请用桌面端打开'
                     : '首次备份未完成'
-                  : '普通云端库'}
+                  : lanMac()
+                    ? 'Mac 上的媒体库'
+                    : '普通云端库'}
               </small>
             </button>
           ))}
-          {list && (
+          {list && !lanMac() && (
             <button
               className="location-card place-new"
               onClick={() => {

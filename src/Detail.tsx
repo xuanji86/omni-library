@@ -1,5 +1,5 @@
 import { CloudFile } from './Pairing'
-import { remote } from './connection'
+import { ios, remote } from './connection'
 import { translator, english } from './i18n'
 import { useEffect, useState } from 'react'
 import {
@@ -272,7 +272,7 @@ export function Inspector({
                     {t(remote ? '下载到设备' : '打开阅读')}
                   </button>
                 )}
-                {!remote && !e.cloudOnly && (
+                {!remote && !ios && !e.cloudOnly && (
                   <button title={t('在文件夹中显示')} onClick={() => handleFile('reveal', e.file)}>
                     <Folder />
                   </button>

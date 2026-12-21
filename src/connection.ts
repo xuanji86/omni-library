@@ -2,6 +2,9 @@ import { invoke } from '@tauri-apps/api/core'
 import * as dialog from '@tauri-apps/plugin-dialog'
 
 export const desktop = '__TAURI_INTERNALS__' in window
+// iPadOS WebKit reports a Mac platform; touch points tell it apart.
+export const ios =
+  desktop && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))
 export let remote: string | null = null
 let bearer = ''
 let space = 'primary'
@@ -187,4 +190,17 @@ export async function mediaFile(location: string, id: string, filename: string, 
   }
   const path = await save({ defaultPath: filename })
   if (path) await transfer('download', 'media', { id }, path)
+}
+
+// iOS plays through WebKit's own media stack (AirPlay, Picture in Picture,
+// lock-screen controls) from the app's range-capable omnimedia scheme.
+export function mediaURL(location: string, file: { id: string; bytes: number }) {
+  return remote
+    ? 'omnimedia://localhost/remote-' + file.id + '-' + file.bytes
+    : 'omnimedia://localhost/' + encodeURIComponent(location) + '/' + file.id
+}
+
+// The paired Mac's hidden libraries, unlocked for this device only.
+export function privacy<T>(call: object) {
+  return server<T>('privacy', { address: remote, call })
 }

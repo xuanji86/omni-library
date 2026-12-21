@@ -124,24 +124,30 @@ pub struct Locations {
     pub primary: Arc<Runtime>,
     stable: PathBuf,
     state: Mutex<State>,
+    // One runtime per place, shared by the desktop session and paired
+    // devices so both pass through the same writer gates. Lock after `state`.
+    live: Mutex<std::collections::HashMap<String, Arc<Runtime>>>,
 }
 impl Locations {
     pub fn new(primary: Runtime, stable: PathBuf) -> Result<Self> {
         let path = primary.home.join("locations.json");
         crate::paths::check_link(&path)?;
         let entries: Vec<Place> = if path.try_exists()? {
-            let rows: Vec<Place> = serde_json::from_slice(&fs::read(&path)?)?;
+            let mut rows: Vec<Place> = serde_json::from_slice(&fs::read(&path)?)?;
             require(
-                rows.first().is_some_and(|p| {
-                    p.id == PRIMARY
-                        && (if p.managed {
-                            p.path == primary.home
-                        } else {
-                            p.path.is_absolute()
-                        })
-                }),
+                rows.first()
+                    .is_some_and(|p| p.id == PRIMARY && (p.managed || p.path.is_absolute())),
                 "媒体库清单与应用目录不符",
             )?;
+            // App-managed directories live inside the app's data directory,
+            // which moves when iOS reinstalls or updates the app. Derive them.
+            for p in rows.iter_mut().filter(|p| p.managed) {
+                p.path = if p.id == PRIMARY {
+                    primary.home.clone()
+                } else {
+                    primary.home.join("LocalMedia").join(&p.id)
+                };
+            }
             for p in rows.iter().skip(1) {
                 require(
                     media::valid_id(&p.id) && p.path.is_absolute(),
@@ -166,6 +172,7 @@ impl Locations {
                 active: None,
                 playback: None,
             }),
+            live: Mutex::default(),
         };
         if !path.try_exists()? {
             let state = registry.state.lock().unwrap();
@@ -214,12 +221,57 @@ impl Locations {
             .find(|v| v.id == id && !v.removed)
             .ok_or(EXPIRED)?;
         p.check()?;
-        if id == PRIMARY && p.managed {
+        self.shared(p)
+    }
+    fn shared(&self, place: &Place) -> Result<Arc<Runtime>> {
+        if place.id == PRIMARY && place.managed {
             return Ok(self.primary.clone());
         }
-        let mut rt = Runtime::existing(p.path.clone(), self.primary.legacy.clone())?;
+        let mut live = self.live.lock().map_err(|_| EXPIRED)?;
+        if let Some(rt) = live.get(&place.id).filter(|rt| rt.home == place.path) {
+            return Ok(rt.clone());
+        }
+        let mut rt = Runtime::existing(place.path.clone(), self.primary.legacy.clone())?;
         rt.access = self.primary.access.clone();
-        Ok(Arc::new(rt))
+        let rt = Arc::new(rt);
+        live.insert(place.id.clone(), rt.clone());
+        Ok(rt)
+    }
+    // Before a place moves or goes offline, nobody else may hold its runtime.
+    fn release(&self, id: &str) -> Result<()> {
+        let mut live = self.live.lock().map_err(|_| EXPIRED)?;
+        if let Some(rt) = live.get(id) {
+            require(
+                // Views made for devices hold the gates, not this Arc.
+                Arc::strong_count(rt) == 1
+                    && Arc::strong_count(&rt.gates) == 1
+                    && !rt.transferring()
+                    && !rt.busy.load(Ordering::SeqCst),
+                "其他设备正在使用此媒体库，请稍后再试",
+            )?;
+        }
+        live.remove(id);
+        Ok(())
+    }
+    /// Every place that is online now, for paired devices. Password-opened
+    /// disks are never in this list: they live only in a desktop session.
+    pub fn shared_places(&self) -> Result<Vec<(String, String, Arc<Runtime>)>> {
+        let s = self.state.lock().map_err(|_| EXPIRED)?;
+        let mut out = vec![];
+        for p in s.entries.iter().filter(|p| !p.removed && p.check().is_ok()) {
+            out.push((p.id.clone(), p.name.clone(), self.shared(p)?));
+        }
+        Ok(out)
+    }
+    pub fn shared_place(&self, id: &str) -> Result<Arc<Runtime>> {
+        let s = self.state.lock().map_err(|_| EXPIRED)?;
+        let p = s
+            .entries
+            .iter()
+            .find(|p| p.id == id && !p.removed)
+            .ok_or(OFFLINE)?;
+        p.check()?;
+        self.shared(p)
     }
     pub fn resolve(&self, session: &str) -> Result<Arc<Runtime>> {
         let state = self.state.lock().map_err(|_| EXPIRED)?;
@@ -314,6 +366,9 @@ impl Locations {
             let mut next = s.entries.clone();
             let index = next.iter().position(|p| p.id == req["id"]).ok_or(EXPIRED)?;
             let p = &next[index];
+            if matches!(action, "detach" | "relocate") {
+                self.release(&p.id)?;
+            }
             if matches!(action, "detach" | "reattach") {
                 if action == "reattach" {
                     p.check()?;
@@ -489,13 +544,7 @@ impl Locations {
             .ok_or("未找到媒体库")?
             .clone();
         place.check()?;
-        let rt = if place.id == PRIMARY && place.managed {
-            self.primary.clone()
-        } else {
-            let mut rt = Runtime::existing(place.path.clone(), self.primary.legacy.clone())?;
-            rt.access = self.primary.access.clone();
-            Arc::new(rt)
-        };
+        let rt = self.shared(&place)?;
         let id = token();
         let result = json!({"session":id,"place":place.view()});
         s.active = Some(Session { id, place, rt });
@@ -511,6 +560,75 @@ mod tests {
             Runtime::new(p.join("existing"), p.join("legacy"))?,
             p.join("stable"),
         )
+    }
+    #[test]
+    fn devices_and_the_desktop_share_one_runtime_per_place() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let all = registry(dir.path())?;
+        all.request(&json!({"action":"create","name":"Kids"}))?;
+        let id = all.state.lock().unwrap().entries[1].id.clone();
+        let visit = all.request(&json!({"action":"enter","id":id}))?;
+        let desktop = all.resolve(visit["session"].as_str().unwrap())?;
+        let device = all.shared_place(&id)?;
+        assert!(Arc::ptr_eq(&desktop, &device));
+        assert_eq!(all.shared_places()?.len(), 2);
+        all.request(&json!({"action":"leave","session":visit["session"]}))?;
+        drop(desktop);
+        // A device still holds the library: it may not move or go offline.
+        assert!(all.request(&json!({"action":"detach","id":id})).is_err());
+        let view = device.view(crate::LibraryAccess::default());
+        drop(device);
+        assert!(all.request(&json!({"action":"detach","id":id})).is_err());
+        drop(view);
+        all.request(&json!({"action":"detach","id":id}))?;
+        assert!(all.shared_place(&id).is_err());
+        assert_eq!(all.shared_places()?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn a_view_shares_gates_but_not_the_unlock() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let rt = Runtime::new(dir.path().join("home"), dir.path().join("legacy"))?;
+        rt.access.set_unlocked(true);
+        let hidden = rt.request(
+            "libraries",
+            json!({"action":"create","name":"Private","kind":"music","hidden":true}),
+        )?;
+        let device = rt.view(crate::LibraryAccess::default());
+        assert!(Arc::ptr_eq(&rt.gates, &device.gates));
+        assert!(Arc::ptr_eq(&rt.busy, &device.busy));
+        let names = |r: &Runtime| -> Result<usize> {
+            Ok(r.request("libraries", json!({"action":"list"}))?
+                .as_array()
+                .unwrap()
+                .len())
+        };
+        assert_eq!(names(&rt)?, names(&device)? + 1);
+        device.access.set_unlocked(true);
+        assert_eq!(names(&rt)?, names(&device)?);
+        rt.access.set_unlocked(false);
+        assert!(device.access.unlocked());
+        assert!(hidden["id"].is_string());
+        Ok(())
+    }
+    #[test]
+    fn managed_places_follow_a_moved_app_directory() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = registry(dir.path())?;
+        old.request(&json!({"action":"create","name":"Kids"}))?;
+        let id = old.state.lock().unwrap().entries[1].id.clone();
+        drop(old);
+        fs::rename(dir.path().join("existing"), dir.path().join("moved"))?;
+        let moved = dir.path().join("moved").canonicalize()?;
+        let new = Locations::new(
+            Runtime::new(moved.clone(), dir.path().join("legacy"))?,
+            dir.path().join("stable"),
+        )?;
+        let entries = new.state.lock().unwrap().entries.clone();
+        assert_eq!(entries[0].path, moved);
+        assert_eq!(entries[1].path, moved.join("LocalMedia").join(&id));
+        entries[1].check()?;
+        Ok(())
     }
     #[test]
     fn playback_scope_survives_navigation_only() -> Result<()> {

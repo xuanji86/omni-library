@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { GripVertical } from 'lucide-react'
 import { useApi, usePlace, open, save, confirm, size } from './api'
-import { desktop, remote, forgetFiles } from './connection'
+import { desktop, ios, remote, forgetFiles } from './connection'
 import { Modal } from './ui'
 import type { Item, Shelf, Asset } from './Hub'
 import './management.css'
@@ -59,7 +59,7 @@ export function MediaManager({
   const { item: w, shelf: l } = state,
     shelf = l.id,
     audio = l.kind === 'audiobook',
-    local = desktop && !remote,
+    local = desktop && !ios && !remote,
     api = useApi(),
     location = usePlace()
   const [tab, page] = useState<string>(state.tab || (w ? '作品管理' : '批量管理'))
@@ -422,7 +422,7 @@ export function MediaManager({
                               .split(/[\\/]/)
                               .pop()!
                               .replace(/\.[^.]+$/, ''),
-                            copy: copy || !!remote,
+                            copy: ios || copy || !!remote,
                           })
                           if (response.status !== 'duplicate') added++
                           say('已追加 ' + added + ' 章')
@@ -441,7 +441,7 @@ export function MediaManager({
                 >
                   追加章节…
                 </button>
-                {!remote && (
+                {!remote && !ios && (
                   <label>
                     <input type="checkbox" checked={copy} onChange={() => mode(!copy)} />
                     复制到媒体库

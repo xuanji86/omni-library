@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Omni Library",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "identifier": "org.omnilibrary.desktop",
   "build": {
     "beforeDevCommand": "npm run dev -- --port 15381 --strictPort",
@@ -18,7 +18,8 @@
         "height": 840,
         "minWidth": 920,
         "minHeight": 590,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "backgroundColor": "#1e1e1e"
       }
     ],
     "security": {
@@ -52,6 +53,7 @@
   },
   "bundle": {
     "active": true,
+    "iOS": { "minimumSystemVersion": "18.0" },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

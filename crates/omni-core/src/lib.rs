@@ -125,14 +125,22 @@ impl LibraryAccess {
 
 /// Catalog switches, file publication and snapshots use one writer gate.
 /// Remote lookups have their own gate so they cannot stall local browsing.
+///
+/// The gates belong to the library on disk, not to a caller: every view of
+/// one library shares them, so the desktop window and a paired device never
+/// write the same catalog at once. Only `access` differs between views.
+#[derive(Default)]
+struct Gates {
+    books: Mutex<std::collections::HashMap<String, std::sync::Arc<Runtime>>>,
+    library: Mutex<Option<downloads::Downloads>>,
+    lookup: Mutex<()>,
+}
 pub struct Runtime {
     pub home: PathBuf,
     root: PathBuf,
-    books: Mutex<std::collections::HashMap<String, std::sync::Arc<Runtime>>>,
     legacy: PathBuf,
-    library: Mutex<Option<downloads::Downloads>>,
-    lookup: Mutex<()>,
-    pub busy: AtomicBool,
+    gates: std::sync::Arc<Gates>,
+    pub busy: std::sync::Arc<AtomicBool>,
     pub access: LibraryAccess,
 }
 
@@ -173,10 +181,12 @@ impl Runtime {
         Ok(result)
     }
     pub fn transferring(&self) -> bool {
-        self.library
+        self.gates
+            .library
             .lock()
             .map_or(true, |d| d.as_ref().is_some_and(|jobs| jobs.transferring()))
             || self
+                .gates
                 .books
                 .lock()
                 .map_or(true, |kids| kids.values().any(|child| child.transferring()))
@@ -190,14 +200,24 @@ impl Runtime {
         )?;
         Ok(Self {
             root: home.clone(),
-            books: Mutex::default(),
             home,
             legacy,
-            library: Mutex::new(None),
-            lookup: Mutex::new(()),
-            busy: AtomicBool::new(false),
+            gates: Default::default(),
+            busy: Default::default(),
             access: LibraryAccess::default(),
         })
+    }
+    /// Another caller's view of this library: same gates and files, its own
+    /// unlock state for hidden libraries.
+    pub fn view(&self, access: LibraryAccess) -> Self {
+        Self {
+            home: self.home.clone(),
+            root: self.root.clone(),
+            legacy: self.legacy.clone(),
+            gates: self.gates.clone(),
+            busy: self.busy.clone(),
+            access,
+        }
     }
 
     // The target is carried on every request. Two browser tabs never share
@@ -208,10 +228,10 @@ impl Runtime {
             return Ok(None);
         }
         require(self.home == self.root && media::valid_id(id), "无效书库")?;
-        let mut children = self.books.lock().map_err(|_| "书库状态异常")?;
+        let mut children = self.gates.books.lock().map_err(|_| "书库状态异常")?;
         media::require_book(&self.home, id)?;
         if let Some(child) = children.get(id) {
-            return Ok(Some(child.clone()));
+            return Ok(Some(std::sync::Arc::new(child.view(self.access.clone()))));
         }
         let base = self.home.join("Libraries");
         paths::check_link(&base)?;
@@ -372,12 +392,12 @@ impl Runtime {
             }
             "expand" => return storage::expand(&args["paths"]),
             "lookup" => {
-                let _lookup = self.lookup.lock().map_err(|_| "查询服务状态异常")?;
+                let _lookup = self.gates.lookup.lock().map_err(|_| "查询服务状态异常")?;
                 if args.get("md5").is_none_or(|v| v == "") {
                     return lookup::lookup(&args);
                 }
                 let (local, endpoint) = {
-                    let _writer = self.library.lock().map_err(|_| "服务状态异常")?;
+                    let _writer = self.gates.library.lock().map_err(|_| "服务状态异常")?;
                     lookup::md5_context(root, &args)?
                 };
                 return lookup::with_md5(args, local, endpoint.as_ref(), lookup::fetch_md5);
@@ -386,10 +406,10 @@ impl Runtime {
                 let data = if let Some(path) = args["path"].as_str() {
                     storage::file_data(Path::new(path))?
                 } else {
-                    let _lookup = self.lookup.lock().map_err(|_| "查询服务状态异常")?;
+                    let _lookup = self.gates.lookup.lock().map_err(|_| "查询服务状态异常")?;
                     lookup::remote_art(args["url"].as_str().ok_or("请选择一张图片")?)?
                 };
-                let _writer = self.library.lock().map_err(|_| "服务状态异常")?;
+                let _writer = self.gates.library.lock().map_err(|_| "服务状态异常")?;
                 return storage::artwork(root, &data);
             }
             "catalog" | "mirrors" if args["action"] == "export" => {
@@ -411,7 +431,7 @@ impl Runtime {
             }
             _ => {}
         }
-        let mut library = self.library.lock().map_err(|_| "服务状态异常")?;
+        let mut library = self.gates.library.lock().map_err(|_| "服务状态异常")?;
         if matches!(
             op,
             "settings" | "reset_settings" | "preferences_import" | "preferences_export" | "history"
@@ -531,7 +551,7 @@ impl Runtime {
     /// A remote client can only retrieve an active edition by its recorded key.
     pub fn edition(&self, key: &str) -> Result<fs::File> {
         self.check_book()?;
-        let _gate = self.library.lock().map_err(|_| "服务状态异常")?;
+        let _gate = self.gates.library.lock().map_err(|_| "服务状态异常")?;
         let books = self.home.join("Books");
         let plan = store::read_plan(&books)?;
         let item = plan["editions"]
@@ -548,7 +568,7 @@ impl Runtime {
     }
 
     pub fn ready_file(&self, id: &str) -> Result<fs::File> {
-        let _gate = self.library.lock().map_err(|_| "服务状态异常")?;
+        let _gate = self.gates.library.lock().map_err(|_| "服务状态异常")?;
         let (file, info) = downloads::open_ready(&self.home, id)?;
         drop(_gate);
         paths::verified(file, &info["sha256"])

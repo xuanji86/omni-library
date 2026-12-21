@@ -84,6 +84,15 @@
 
 **两份书库相互独立。** 连接不会同步本机藏书、下载源、阅读记录或钥匙串。连接期间的修改写入服务器，断网时不会转写到本机。断开连接或完全退出桌面应用后，重新使用本机书库。
 
+## 在 iPhone 和 iPad 上连接 Mac
+
+1. 两台设备接入同一局域网。在 Mac 的「选择媒体库」页打开右上角「局域网共享」，勾选共享。默认关闭。
+2. 在已安装移动客户端的 iPhone 或 iPad 上允许本地网络访问，回到首页，在「附近的 Mac」中轻点要配对的电脑。
+3. 核对两端的六位数字和设备名称，一致才在 Mac 上批准。配对后可浏览和编辑普通本机库，下载、播放托管副本和引用原件。隐藏库需在该设备另行解锁。加密存储区和加密配对库不共享。
+4. 在 Mac 共享面板中可以移除设备或关闭共享。Mac 必须保持运行且网络可达。已经下载到移动设备的副本不会随撤销而消失。
+
+移动端工程支持 iOS / iPadOS 18 及以上。GitHub Release 不含个人签名包。在 Apple 芯片 Mac 上安装 Xcode、Rust 和 Node.js 后运行 `npm ci`、`rustup target add aarch64-apple-ios-sim aarch64-apple-ios` 和 `rustup component add llvm-tools`。运行 `scripts/ios-sim.sh` 构建模拟器版本。真机开发需在 Xcode 登录自己的账号，将 `OMNI_DEVELOPMENT_TEAM`、`OMNI_DEVICE_UDID` 和独立的 `OMNI_BUNDLE_ID` 设为本机环境变量，再运行 `scripts/ios-build.sh iphoneos release`。请勿提交描述文件、证书或设备标识。
+
 ## 自部署
 
 在仓库根目录运行以下命令。首次启动会创建独立的数据卷，默认只监听本机回环端口。

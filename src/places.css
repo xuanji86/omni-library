@@ -275,3 +275,50 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.nearby {
+  margin-top: 40px;
+}
+.nearby h2 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0 0 16px;
+}
+.share-settings,
+.share-unlock {
+  display: grid;
+  gap: 14px;
+}
+.share-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+.share-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.share-devices li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.share-devices span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-pair {
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+  text-align: center;
+}
+.share-code {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
