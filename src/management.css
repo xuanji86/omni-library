@@ -1,0 +1,67 @@
+.mg,
+.mg fieldset {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.mg {
+  max-height: 65vh;
+  overflow: auto;
+  padding: 4px;
+}
+.mg-line,
+.mg label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.mg input:not([type='checkbox']) {
+  min-width: 0;
+  width: 140px;
+  flex: auto;
+}
+.mg button[aria-pressed='true'] {
+  background: var(--ob-strong);
+  box-shadow: inset 0 0 0 1px var(--sub);
+}
+.mg small {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.mg-scroll {
+  max-height: 30vh;
+  overflow: auto;
+  background: var(--ob-dim);
+  border-radius: 9px;
+}
+.mg-scroll label,
+.mg-scroll p {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.mg-part {
+  display: grid;
+  grid-template-columns: 20px 28px 84px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.mg .mg-part input:not([type='checkbox']) {
+  width: 100%;
+}
+.mg-part button {
+  cursor: grab;
+  touch-action: none;
+  padding: 4px;
+}
+.mg button.mg-remove {
+  color: light-dark(#ab3333, #ffaba5);
+}
+.mg summary {
+  cursor: pointer;
+  margin: 6px 0;
+}

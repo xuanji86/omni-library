@@ -233,6 +233,9 @@ impl Scan {
         }
         drop(rows);
         drop(stmt);
+        if db.table_exists(None, "detached")? {
+            db.execute_batch("DELETE FROM detached")?;
+        }
         db.execute_batch("DELETE FROM publishing; UPDATE assets SET local_path=NULL WHERE local_path IS NOT NULL;")?;
         let mut actors = db.prepare("SELECT library,actor,profile FROM actor_profiles")?;
         for row in actors.query_map([], |r| {
@@ -271,6 +274,7 @@ impl Scan {
             "libraries",
             "works",
             "assets",
+            "preferred",
             "movie_details",
             "movie_tags",
             "subtitles",
@@ -283,6 +287,9 @@ impl Scan {
             "audio_chapters",
             "audio_cursor",
         ] {
+            if t == "preferred" && !db.table_exists(None, t)? {
+                continue;
+            }
             record(&db, t, "media", &mut self.data.records)?
         }
         drop(db);
@@ -500,6 +507,23 @@ pub(super) fn scan(rt: &Runtime, tmp: &Path, old: &Catalog) -> Result<Scan> {
             }
         }
     }
+    // Removed media must not reappear in the next encrypted manifest.
+    let mut live = std::collections::HashSet::new();
+    for (key, row) in &v.data.records {
+        if key.starts_with("media/assets/") {
+            live.insert(format!(
+                "Media/{}.{}",
+                row["sha"].as_str().ok_or(BAD)?,
+                row["ext"].as_str().ok_or(BAD)?
+            ));
+        }
+        if key.starts_with("media/subtitles/") {
+            live.insert(format!("Media/{}", row["file"].as_str().ok_or(BAD)?));
+        }
+    }
+    v.data
+        .files
+        .retain(|p, _| !p.starts_with("Media/") || live.contains(p));
     for (p, a) in &v.data.files {
         v.data.records.insert(
             format!("files/{}", hash(p.as_bytes())),

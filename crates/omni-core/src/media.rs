@@ -1,6 +1,9 @@
 // Personal library registry. Books keep their original catalog, edits, shelf,
 // files and job machinery. A book ID is meaningful only within one library.
 mod audiobook;
+mod manage;
+pub(crate) use manage::local;
+pub use manage::trash_copy;
 pub mod jav;
 pub mod subtitles;
 use crate::{paths, require, token, Result, Runtime};
@@ -35,6 +38,9 @@ pub(crate) fn db(home: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS index_stars(library TEXT NOT NULL REFERENCES subscriptions,id TEXT NOT NULL,sha TEXT NOT NULL, PRIMARY KEY(library,id,sha));
     CREATE TABLE IF NOT EXISTS publishing(library TEXT PRIMARY KEY REFERENCES libraries,seq INTEGER NOT NULL,secret BLOB NOT NULL);")?;
     audiobook::migrate(&mut db)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS preferred(asset TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE);
+     CREATE TABLE IF NOT EXISTS detached(sha TEXT NOT NULL,ext TEXT NOT NULL,bytes INTEGER NOT NULL,hidden INTEGER NOT NULL,PRIMARY KEY(sha,ext));
+     CREATE TRIGGER IF NOT EXISTS live_asset AFTER INSERT ON assets WHEN new.local_path IS NULL BEGIN DELETE FROM detached WHERE sha=new.sha AND ext=new.ext; END;")?;
     Ok(db)
 }
 
@@ -359,13 +365,13 @@ fn items(db: &Connection, id: &str, out: &mut Vec<Value>) -> Result<()> {
     let mut works=db.prepare("SELECT w.id,w.title,w.creator,w.collection,w.year,w.season,w.number,w.cover,w.star,w.archived,c.asset,c.finished,m.metadata,
         CASE w.cover WHEN p.wide THEN 'wide' WHEN p.poster THEN 'poster' END,t.labels
         FROM works w LEFT JOIN movie_tags t ON t.work=w.id LEFT JOIN movie_covers p ON p.work=w.id LEFT JOIN movie_details m ON w.id=m.work LEFT JOIN audio_cursor c ON w.id=c.book WHERE w.library=? ORDER BY w.rowid DESC")?;
-    let mut assets=db.prepare("SELECT a.id,a.label,a.ext,a.bytes,a.sha,a.local_path IS NULL,a.position,c.id,c.title,c.number
-        FROM assets a LEFT JOIN audio_chapters c ON a.chapter=c.id WHERE a.work=? ORDER BY c.number,c.rowid,a.rowid")?;
+    let mut assets=db.prepare("SELECT a.id,a.label,a.ext,a.bytes,a.sha,a.local_path IS NULL,a.position,c.id,c.title,c.number,p.asset IS NOT NULL
+        FROM assets a LEFT JOIN audio_chapters c ON a.chapter=c.id LEFT JOIN preferred p ON p.asset=a.id WHERE a.work=? ORDER BY c.number,c.rowid,(p.asset IS NOT NULL) DESC,a.rowid")?;
     let mut rows = works.query([id])?;
     while let Some(r) = rows.next()? {
         let wid: String = r.get(0)?;
         let versions=assets.query_map([&wid],|a|{
-            let mut file=json!({"id":a.get::<_,String>(0)?,"label":a.get::<_,String>(1)?,"ext":a.get::<_,String>(2)?,"bytes":a.get::<_,u64>(3)?,"sha":a.get::<_,String>(4)?,"managed":a.get::<_,bool>(5)?,"position":a.get::<_,u64>(6)?});
+            let mut file=json!({"preferred":a.get::<_,bool>(10)?,"id":a.get::<_,String>(0)?,"label":a.get::<_,String>(1)?,"ext":a.get::<_,String>(2)?,"bytes":a.get::<_,u64>(3)?,"sha":a.get::<_,String>(4)?,"managed":a.get::<_,bool>(5)?,"position":a.get::<_,u64>(6)?});
             if let Some(chapter)=a.get::<_,Option<String>>(7)?{
                 file["chapter"]=json!(chapter);
                 file["chapterTitle"]=json!(a.get::<_,String>(8)?);
@@ -595,6 +601,9 @@ pub(crate) fn import(rt: &Runtime, a: &Value) -> Result<Value> {
 }
 
 pub(crate) fn dispatch(rt: &Runtime, a: &Value) -> Result<Value> {
+    if a["action"] == "manage" {
+        return manage::manage(rt, a);
+    }
     let id = arg(a, "id")?;
     let lib = arg(a, "shelf")?;
     let mut conn = db(&rt.home)?;

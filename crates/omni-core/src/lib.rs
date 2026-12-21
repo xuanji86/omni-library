@@ -209,10 +209,10 @@ impl Runtime {
         }
         require(self.home == self.root && media::valid_id(id), "无效书库")?;
         let mut children = self.books.lock().map_err(|_| "书库状态异常")?;
+        media::require_book(&self.home, id)?;
         if let Some(child) = children.get(id) {
             return Ok(Some(child.clone()));
         }
-        media::require_book(&self.home, id)?;
         let base = self.home.join("Libraries");
         paths::check_link(&base)?;
         let home = base.join(id);
@@ -281,6 +281,13 @@ impl Runtime {
         Ok(result)
     }
     fn dispatch(&self, op: &str, mut args: Value) -> Result<Value> {
+        if op == "media_files" {
+            require(
+                self.root == self.home && args.get("library").is_none(),
+                "无效媒体库",
+            )?;
+            return media::local(self, &args);
+        }
         if op == "cover"
             && args["library"]
                 .as_str()

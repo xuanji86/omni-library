@@ -138,6 +138,38 @@ async fn thumbnail(
     .await
     .map_err(|e| e.to_string())?
 }
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn trash_managed(
+    app: tauri::AppHandle,
+    location: String,
+    key: String,
+    confirmed: bool,
+) -> std::result::Result<(), String> {
+    if !confirmed {
+        return Err("请确认移至废纸篓".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Locations>();
+        let rt = state.resolve(&location).map_err(|e| e.to_string())?;
+        let _guard = paired::SNAPSHOT.read().map_err(|_| "备份状态异常")?;
+        omni_core::media::trash_copy(&rt, &key, |path| {
+            extern "C" {
+                fn omni_trash_managed(path: *const std::ffi::c_char) -> bool;
+            }
+            let path = std::ffi::CString::new(path.to_str().ok_or("无效文件路径")?)?;
+            // SAFETY: the temporary C string is retained through this synchronous call.
+            if !unsafe { omni_trash_managed(path.as_ptr()) } {
+                return Err("无法移至系统废纸篓，已保留文件".into());
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "清理中断".to_owned())?
+}
+
 #[tauri::command]
 fn local_file(
     app: tauri::AppHandle,
@@ -350,6 +382,8 @@ fn main() {
             jav_metadata,
             thumbnail,
             local_file,
+            #[cfg(target_os = "macos")]
+            trash_managed,
             quit,
             server,
             updates::check_update,

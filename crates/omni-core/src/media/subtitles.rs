@@ -110,7 +110,7 @@ fn sidecars(video: &Path) -> Vec<PathBuf> {
     files.truncate(32);
     files
 }
-fn remember(
+pub(super) fn remember(
     conn: &Connection,
     rt: &Runtime,
     asset: &str,

@@ -76,6 +76,10 @@ fn load<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Config {
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    unpaired: bool,
     id: String,
     name: String,
     address: String,
@@ -838,6 +842,8 @@ mod tests {
         let a = "http://127.0.0.1:8811";
         let id = random_id()?;
         let cfg = Config {
+            paused: false,
+            unpaired: false,
             id: id.clone(),
             name: "demo".into(),
             address: a.into(),
@@ -886,6 +892,50 @@ mod tests {
         assert_eq!(select_files(&c, &[id]).unwrap().len(), 1);
     }
     #[test]
+    fn management_pair_lifecycle() -> Result<()> {
+        let Ok(address) = std::env::var("OMNI_PAIR_FIXTURE") else {
+            return Ok(());
+        };
+        check(
+            address.starts_with("http://127.0.0.1:")
+                && std::env::var_os("OMNI_TEST_ORIGIN").is_some(),
+            BAD,
+        )?;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let all = Locations::new(
+            Runtime::new(root.join("local"), root.join("old"))?,
+            root.join("stable"),
+        )?;
+        let pairs = Pairs::default();
+        let remote = remote::Remote::default();
+        let id = random_id()?;
+        let s = auth(&id, &address);
+        let run = |cmd: &str| {
+            pairs.run(&all,&remote,&json!({"action":cmd,"address":address,"id":id,"name":"Synthetic","password":s.password,"token":s.token,"confirm":true}))
+        };
+        run("create")?;
+        run("pause")?;
+        assert_eq!(run("list")?[0]["paused"], true);
+        run("resume")?;
+        assert_eq!(run("list")?[0]["paused"], false);
+        run("unpair")?;
+        assert_eq!(run("list")?[0]["unpaired"], true);
+        assert!(!TEST_KEYS.lock().unwrap().contains_key(&id));
+        let opened = pairs.run(
+            &all,
+            &remote,
+            &json!({"action":"open","id":id,"password":s.password}),
+        )?;
+        let session = field(&opened, "session")?;
+        assert!(pairs
+            .run(&all, &remote, &json!({"action":"sync","session":session}))
+            .is_err());
+        all.request(&json!({"action":"leave","session":session}))?;
+        pairs.close(Some(session));
+        Ok(())
+    }
+    #[test]
     fn two_devices() -> Result<()> {
         let Ok(address) = std::env::var("OMNI_PAIR_FIXTURE") else {
             return Ok(());
@@ -895,6 +945,8 @@ mod tests {
         let root = tmp.path().canonicalize()?;
         let id = random_id()?;
         let cfg = Config {
+            paused: false,
+            unpaired: false,
             id: id.clone(),
             name: "test".into(),
             address: address.clone(),
@@ -1249,7 +1301,7 @@ impl Pairs {
             let statuses = self.statuses.lock().unwrap();
             return Ok(Value::Array(entries.iter().map(|p|{
                 let pending=idle.is_some()&&opened.as_ref().is_some_and(|m|m.as_ref().is_none_or(|a|a.cfg.id!=p.id))&&Disk::outstanding(&p.dir(&root));
-                json!({"id":p.id,"name":p.name,"address":p.address,"pending":pending,"status":if pending{Some(DETACH_ERROR)}else{statuses.get(&p.id).map(String::as_str)}})
+                json!({"paused":p.paused,"unpaired":p.unpaired,"id":p.id,"name":p.name,"address":p.address,"pending":pending,"status":if pending{Some(DETACH_ERROR)}else{statuses.get(&p.id).map(String::as_str)}})
             }).collect()));
         }
         if action == "touch" {
@@ -1261,6 +1313,47 @@ impl Pairs {
             .task
             .try_lock()
             .map_err(|_| "正在执行其他备份任务，请稍后重试")?;
+        if matches!(action, "pause" | "resume" | "unpair") {
+            let mut entries = registry(&root)?;
+            let i = entries.iter().position(|p| p.id == a["id"]).ok_or(BAD)?;
+            check(self.opened.lock().unwrap().is_none(), "请先锁定配对库")?;
+            check(!entries[i].unpaired, "本机已解除配对")?;
+            entries[i].paused = action != "resume";
+            if action == "unpair" {
+                check(a["confirm"] == true, "请确认解除配对")?;
+                let cfg = &entries[i];
+                let mut disk = Disk::open(&cfg.dir(&root), field(a, "password")?, false)?;
+                let st = current(&disk.mount)?;
+                let (_, c) = git::read(&disk.mount, &st.head)?;
+                let home = disk.mount.join(st.work);
+                check(
+                    c.files.iter().all(|(path, v)| {
+                        usable(&home, path, v)
+                            && file_hash(&home.join(path)).is_ok_and(|h| h == v.sha)
+                    }),
+                    "请先下载所有原件并核对完整性",
+                )?;
+                disk.detach()?;
+                entries[i].unpaired = true;
+            }
+            save(&root.join("pairs.json"), &entries)?;
+            if action == "unpair" {
+                let c = &entries[i];
+                #[cfg(test)]
+                if std::env::var_os("OMNI_TEST_ORIGIN").is_some() {
+                    TEST_KEYS.lock().unwrap().remove(&c.id);
+                    return Ok(Value::Null);
+                }
+                if let Err(e) =
+                    security_framework::passwords::delete_generic_password(&c.service(), "session")
+                {
+                    if e.code() != -25300 {
+                        return Err("同步已关闭，钥匙串条目未清理，请在钥匙串访问中移除".into());
+                    }
+                }
+            }
+            return Ok(Value::Null);
+        }
         if action == "detach" {
             let cfg = entries.iter().find(|p| a["id"] == p.id).ok_or(BAD)?;
             check(
@@ -1311,6 +1404,8 @@ impl Pairs {
                 None
             };
             let cfg = Config {
+                paused: false,
+                unpaired: false,
                 id: id.clone(),
                 address: address.clone(),
                 name: field(a, "name")?.trim().into(),
@@ -1388,6 +1483,10 @@ impl Pairs {
             let disk = Disk::open(&cfg.dir(&root), field(a, "password")?, false)?;
             let state = current(&disk.mount)?;
             let cipher = Net::derive_key(cfg, field(a, "password")?)?;
+            check(
+                !cfg.unpaired || a["token"].as_str().unwrap_or("").is_empty(),
+                "本机已解除配对",
+            )?;
             if let Some(token) = a["token"].as_str().filter(|t| !t.is_empty()) {
                 let secret = Secrets {
                     id: cfg.id.clone(),
@@ -1418,6 +1517,10 @@ impl Pairs {
         let rt = all.resolve(session)?;
         let mount = &active.disk.mount;
         let cfg = &active.cfg;
+        check(
+            !cfg.unpaired || matches!(action, "files" | "history" | "diff"),
+            "本机已解除配对，仅支持离线操作",
+        )?;
         if action == "sync" {
             let s = cfg.secrets()?;
             let n = Net::session(cfg, &s, active.cipher.clone())?;
@@ -1562,6 +1665,9 @@ pub(super) fn watch(app: tauri::AppHandle) {
                 }
                 if let Ok(root) = Pairs::root(&all) {
                     for cfg in registry(&root).unwrap_or_default() {
+                        if cfg.paused || cfg.unpaired {
+                            continue;
+                        }
                         let opened = pairs
                             .opened
                             .lock()

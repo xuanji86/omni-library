@@ -1,3 +1,4 @@
+import { confirm, size } from './api'
 import { PairForm, PairTools, pair, type Paired } from './Pairing'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useState } from 'react'
@@ -31,6 +32,7 @@ import { translator } from './i18n'
 import './places.css'
 
 export type Place = {
+  removed?: boolean
   paired?: boolean
   id: string
   name: string
@@ -114,6 +116,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
     }
   }, [])
   function close() {
+    stats('')
     link(false)
     edit(undefined)
     folder(undefined)
@@ -135,6 +138,41 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
       close()
     } catch (e) {
       status(String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  const [usage, stats] = useState('')
+  async function action(cmd: string, p: Place) {
+    wait(true)
+    status('')
+    try {
+      if (
+        cmd === 'detach' &&
+        !(await confirm('从首页移除「' + p.name + '」？保留所有磁盘文件，可重新注册。'))
+      )
+        return
+      const path = cmd === 'relocate' ? await open({ directory: true, multiple: false }) : null
+      if (
+        cmd === 'relocate' &&
+        (!path ||
+          !(await confirm(
+            '复制并校验到 ' +
+              path +
+              ' 后切换目录？旧目录和外部引用保留，通用组件和加密存储区留在原处，迁移后下载服务可能需要重新登录。',
+          )))
+      )
+        return
+      const info = await locations<{ files: number; bytes: number; path: string }>(cmd, { id: p.id, path })
+      if (cmd === 'capacity') {
+        stats(info.path + ' · ' + info.files + ' 个文件 · ' + size(info.bytes))
+        return
+      }
+      await refresh()
+      close()
+    } catch (e) {
+      if (cmd === 'reattach') fail(String(e))
+      else status(String(e))
     } finally {
       wait(false)
     }
@@ -170,38 +208,56 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
+        {places?.some((p) => p.removed) && (
+          <details>
+            <summary>已移除的媒体库</summary>
+            {places
+              ?.filter((p) => p.removed)
+              .map((p) => (
+                <button key={p.id} disabled={busy} onClick={() => void action('reattach', p)}>
+                  重新注册 · {p.name}
+                </button>
+              ))}
+          </details>
+        )}
         <div className="location-grid">
-          {places?.map((p, i) => {
-            const Icon = p.online ? (p.managed ? Monitor : HardDrive) : Unplug
-            return (
-              <div className="location-slot" key={p.id}>
-                <button
-                  disabled={busy}
-                  className={'location-card tone-' + (p.online ? i % 4 : 'offline')}
-                  data-ready="true"
-                  aria-label={p.name}
-                  onClick={() => start(p)}
-                >
-                  <span className="place-art">
-                    <Icon />
-                  </span>
-                  <strong>{p.name}</strong>
-                  <small>
-                    <i className={p.online ? 'online' : ''} />
-                    {p.online ? (p.managed ? t('本机 · 离线可用') : p.path) : t('不可用 · 接入原存储后重试')}
-                  </small>
-                </button>
-                <button
-                  className="place-more"
-                  aria-label={t('重命名') + ' ' + p.name}
-                  title={t('重命名')}
-                  onClick={() => edit(p)}
-                >
-                  <MoreHorizontal />
-                </button>
-              </div>
-            )
-          })}
+          {places
+            ?.filter((p) => !p.removed)
+            .map((p, i) => {
+              const Icon = p.online ? (p.managed ? Monitor : HardDrive) : Unplug
+              return (
+                <div className="location-slot" key={p.id}>
+                  <button
+                    disabled={busy}
+                    className={'location-card tone-' + (p.online ? i % 4 : 'offline')}
+                    data-ready="true"
+                    aria-label={p.name}
+                    onClick={() => start(p)}
+                  >
+                    <span className="place-art">
+                      <Icon />
+                    </span>
+                    <strong>{p.name}</strong>
+                    <small>
+                      <i className={p.online ? 'online' : ''} />
+                      {p.online
+                        ? p.managed
+                          ? t('本机 · 离线可用')
+                          : p.path
+                        : t('不可用 · 接入原存储后重试')}
+                    </small>
+                  </button>
+                  <button
+                    className="place-more"
+                    aria-label={t('重命名') + ' ' + p.name}
+                    title={t('管理媒体库')}
+                    onClick={() => edit(p)}
+                  >
+                    <MoreHorizontal />
+                  </button>
+                </div>
+              )
+            })}
           {pairs.map((p) => (
             <button
               key={p.id}
@@ -222,7 +278,10 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
                 {p.name}
                 {p.pending ? ' · 重试卸载' : ''}
               </strong>
-              <small>加密配对 · {p.status || '输入密码打开'}</small>
+              <small>
+                {p.unpaired ? '本地加密' : p.paused ? '已暂停备份' : '加密配对'} ·{' '}
+                {p.status || '输入密码打开'}
+              </small>
             </button>
           ))}
           {places && (
@@ -298,14 +357,53 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
               备份密码
               <input name="password" type="password" autoFocus required autoComplete="off" />
             </label>
-            <details>
-              <summary>重新授权云端连接</summary>
-              <small>{unlock.address}</small>
-              <label>
-                更新访问令牌（可选）
-                <input type="password" name="token" autoComplete="off" />
-              </label>
-            </details>
+            {!unlock.unpaired && (
+              <details>
+                <summary>重新授权云端连接</summary>
+                <small>{unlock.address}</small>
+                <label>
+                  更新访问令牌（可选）
+                  <input type="password" name="token" autoComplete="off" />
+                </label>
+              </details>
+            )}
+            {!unlock.unpaired && (
+              <div className="line">
+                {[unlock.paused ? 'resume' : 'pause', 'unpair'].map((cmd) => (
+                  <button
+                    key={cmd}
+                    type="button"
+                    disabled={busy || unlock.pending}
+                    onClick={async (e) => {
+                      const input = e.currentTarget.form!
+                      if (
+                        cmd === 'unpair' &&
+                        (!input.reportValidity() ||
+                          !(await confirm('解除本机配对并清除同步凭据？本机保留加密库，云端不变。')))
+                      )
+                        return
+                      wait(true)
+                      try {
+                        await pair(cmd, {
+                          id: unlock.id,
+                          ...(cmd === 'unpair'
+                            ? { password: new FormData(input).get('password'), confirm: true }
+                            : {}),
+                        })
+                        ask(undefined)
+                        await refresh()
+                      } catch (e) {
+                        status(String(e))
+                      } finally {
+                        wait(false)
+                      }
+                    }}
+                  >
+                    {cmd === 'unpair' ? '解除配对' : cmd === 'pause' ? '暂停自动备份' : '恢复自动备份'}
+                  </button>
+                ))}
+              </div>
+            )}
             {issue && <p role="alert">{issue}</p>}
             <button className="primary" disabled={busy}>
               {busy ? '正在打开…' : '解锁并打开'}
@@ -320,7 +418,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
       ) : (
         form && (
           <Modal
-            title={t(form === 'new' ? '新建本机媒体库' : '重命名')}
+            title={t(form === 'new' ? '新建本机媒体库' : '管理媒体库')}
             close={() => {
               if (!busy) close()
             }}
@@ -342,6 +440,22 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
                   defaultValue={form === 'new' ? '' : form.name}
                 />
               </label>
+              {form !== 'new' && (
+                <>
+                  <div className="line">
+                    <button type="button" disabled={busy} onClick={() => action('capacity', form)}>
+                      查看占用
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => action('relocate', form)}>
+                      迁移库目录…
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => action('detach', form)}>
+                      从首页移除
+                    </button>
+                  </div>
+                  {usage && <small>{usage}</small>}
+                </>
+              )}
               {macPlayer &&
                 (form === 'new' ? (
                   <label className="pair-agree">

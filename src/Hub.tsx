@@ -1,3 +1,4 @@
+import { MediaManager, type Manager } from './MediaManager'
 import { CloudFile } from './Pairing'
 import { hasActor, filmFacets, FilmFilters, FilterChips, type Filters as FilmSelection } from './FilmFilters'
 import type { MovieJob } from './MovieBatch'
@@ -73,6 +74,7 @@ export type Shelf = {
   online?: boolean
 }
 export type Asset = {
+  preferred?: boolean
   cloudOnly?: boolean
   chapter?: string
   chapterNumber?: number
@@ -190,6 +192,7 @@ function Wall({
   selected,
   choose,
   enter,
+  menu,
   view,
 }: {
   view: HubView
@@ -199,6 +202,7 @@ function Wall({
   compact: boolean
   selected?: string
   choose: (w: Row) => void
+  menu: (shelf: Shelf, item: Item) => void
   enter: (w: Row) => void
 }) {
   const t = translator(document.documentElement.lang === 'en' ? 'en' : 'zh')
@@ -269,6 +273,12 @@ function Wall({
                       title={w.title + ' · ' + name}
                       aria-expanded={selected === idOf(w)}
                       onClick={() => choose(w)}
+                      onContextMenu={(e) => {
+                        if (!secret && !['book', 'index'].includes(shelf.kind)) {
+                          e.preventDefault()
+                          menu(shelf, w)
+                        }
+                      }}
                       onDoubleClick={() => enter(w)}
                     >
                       <span
@@ -550,6 +560,10 @@ export function Hub({
   const sequence = useRef(0)
   const local = macPlayer && !remote
   const [autoVideo, auto] = useState('')
+  const [manager, panel] = useState<Manager>()
+  useLayoutEffect(() => {
+    if (!unlocked) panel(undefined)
+  }, [unlocked])
   const spoken = lib?.kind === 'audiobook'
   const file = work?.assets.find((f) => f.id === (asset || work.resume)) || work?.assets[0]
   function bookmark(id: string, position: number, next?: string, finished = false) {
@@ -1236,6 +1250,12 @@ export function Hub({
           </b>
           <small>{wall.length}</small>
           <span className="grow" />
+          {media && current && (
+            <button disabled={busy} onClick={() => panel({ shelf: current })}>
+              <Settings2 />
+              批量管理
+            </button>
+          )}
           {movieJobs.length > 0 && (
             <button onClick={() => showBatch({ jobs: movieJobs, auto: false })} disabled={busy}>
               <ScanSearch />
@@ -1386,6 +1406,12 @@ export function Hub({
             compact={compact}
             selected={selected}
             choose={choose}
+            menu={(shelf, item) => {
+              if (!busy) {
+                choose(item)
+                panel({ shelf, item })
+              }
+            }}
             enter={enter}
           />
         ) : (
@@ -1538,6 +1564,15 @@ export function Hub({
                       />
                     </Suspense>
                   )}
+                  <button onClick={() => panel({ shelf: lib, item: work })}>
+                    <Settings2 />
+                    管理作品
+                  </button>
+                  {spoken && (
+                    <button onClick={() => panel({ shelf: lib, item: work, tab: '章节管理' })}>
+                      章节管理
+                    </button>
+                  )}
                   <button onClick={() => start('edit')}>
                     <Pencil />
                     {t('编辑信息')}
@@ -1590,7 +1625,7 @@ export function Hub({
                     t={t}
                   />
                 )}
-                {spoken && (
+                {spoken && !manager && (
                   <Audiobook book={work} file={file} t={t} select={version} notify={warn} change={bookmark} />
                 )}
                 <section className="group">
@@ -1619,31 +1654,34 @@ export function Hub({
                         {t(file.managed ? '托管副本' : '引用原文件')} · SHA-256{' '}
                         <code title={file.sha}>{file.sha.slice(0, 12)}</code>
                       </p>
-                      {!file.cloudOnly && lib.kind !== 'comic' && (!desktop || audio(lib.kind)) && (
-                        <Player
-                          key={file.id}
-                          file={file}
-                          kind={lib.kind}
-                          lib={lib.id}
-                          t={t}
-                          notify={warn}
-                          progress={(position) =>
-                            set((prev) => ({
-                              ...prev,
-                              items: prev.items.map((w) =>
-                                idOf(w) !== idOf(work)
-                                  ? w
-                                  : {
-                                      ...w,
-                                      assets: w.assets.map((a) =>
-                                        a.id === file.id ? { ...a, position } : a,
-                                      ),
-                                    },
-                              ),
-                            }))
-                          }
-                        />
-                      )}
+                      {!manager &&
+                        !file.cloudOnly &&
+                        lib.kind !== 'comic' &&
+                        (!desktop || audio(lib.kind)) && (
+                          <Player
+                            key={file.id}
+                            file={file}
+                            kind={lib.kind}
+                            lib={lib.id}
+                            t={t}
+                            notify={warn}
+                            progress={(position) =>
+                              set((prev) => ({
+                                ...prev,
+                                items: prev.items.map((w) =>
+                                  idOf(w) !== idOf(work)
+                                    ? w
+                                    : {
+                                        ...w,
+                                        assets: w.assets.map((a) =>
+                                          a.id === file.id ? { ...a, position } : a,
+                                        ),
+                                      },
+                                ),
+                              }))
+                            }
+                          />
+                        )}
                     </>
                   )}
                   {file.cloudOnly ? (
@@ -1804,6 +1842,31 @@ export function Hub({
         <Suspense fallback={null}>
           <MovieBatch {...batch} t={t} reload={reload} close={() => showBatch(undefined)} />
         </Suspense>
+      )}
+      {manager && (
+        <MediaManager
+          state={manager}
+          items={items}
+          shelves={data.libraries}
+          current={file}
+          trash={local}
+          close={() => panel(undefined)}
+          edit={() => {
+            panel(undefined)
+            start('edit')
+          }}
+          done={async (notice) => {
+            await reload()
+            if (notice) warn(notice)
+            version('')
+            panel(undefined)
+          }}
+          importNew={(paths) => {
+            panel(undefined)
+            reset(manager.shelf.id)
+            void run(() => prepare(paths, manager.shelf))
+          }}
+        />
       )}
       {modal && (
         <Modal
@@ -2085,9 +2148,37 @@ export function Hub({
                   {data.libraries
                     .filter((l) => l.archived && (!category || l.kind === category))
                     .map((l) => (
-                      <button type="button" key={l.id} onClick={() => toggleShelf(l.id, false)}>
-                        {l.name} · {t('恢复库')}
-                      </button>
+                      <div className="line" key={l.id}>
+                        <button type="button" onClick={() => toggleShelf(l.id, false)}>
+                          {l.name} · {t('恢复库')}
+                        </button>
+                        {l.id !== 'main' && l.kind !== 'index' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              run(async () => {
+                                if (
+                                  await confirm(
+                                    '永久移除子库「' +
+                                      l.name +
+                                      '」及其目录和记录？保留磁盘文件，无法通过归档恢复。',
+                                  )
+                                ) {
+                                  await api('media', {
+                                    action: 'manage',
+                                    shelf: l.id,
+                                    cmd: 'deleteShelf',
+                                    confirm: true,
+                                  })
+                                  await reload()
+                                }
+                              })
+                            }
+                          >
+                            永久移除子库
+                          </button>
+                        )}
+                      </div>
                     ))}
                   {data.items
                     .filter((w) => w.archived)

@@ -20,6 +20,8 @@ struct Place {
     name: String,
     path: PathBuf,
     managed: bool,
+    #[serde(default)]
+    removed: bool,
 }
 
 impl Place {
@@ -28,12 +30,12 @@ impl Place {
             self.path.is_dir() && self.path.canonicalize().ok().as_ref() == Some(&self.path),
             OFFLINE,
         )?;
-        if self.id != PRIMARY {
+        if self.id != PRIMARY || !self.managed {
             let marker = self.path.join(MARKER);
             require(
                 marker
                     .symlink_metadata()
-                    .is_ok_and(|m| m.is_file() && m.len() == 32)
+                    .is_ok_and(|m| m.is_file() && m.len() == self.id.len() as u64)
                     && fs::read_to_string(marker).is_ok_and(|s| s == self.id)
                     && self
                         .path
@@ -46,9 +48,65 @@ impl Place {
         Ok(())
     }
     fn view(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"managed":self.managed,"online":self.check().is_ok(),
+        json!({"removed":self.removed,"id":self.id,"name":self.name,"managed":self.managed,"online":self.check().is_ok(),
                "path":if self.managed{None}else{Some(self.path.file_name().unwrap_or_default().to_string_lossy())}})
     }
+}
+// The registry, paired disks, credentials and device vault stay with this
+// installation. Never recursively copy sibling media libraries or follow links.
+fn visit(root: &Path, dir: &Path, f: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let p = item.path();
+        let n = item.file_name();
+        let filename = n.to_string_lossy();
+        if filename.ends_with(".sqlite-wal") || filename.ends_with(".sqlite-journal") {
+            require(item.metadata()?.len() == 0, "数据库仍在写入，请退出后重试")?;
+            continue;
+        }
+        if filename.ends_with(".sqlite-shm") {
+            continue;
+        }
+        if dir == root
+            && !matches!(
+                n.to_str(),
+                Some(
+                    "media.sqlite"
+                        | "library.sqlite"
+                        | "catalog-local.sqlite"
+                        | "catalog-local.sha256"
+                        | "Books"
+                        | "Catalog"
+                        | "Covers"
+                        | "EditionCovers"
+                        | "Media"
+                        | "Profiles"
+                        | "Mirrors"
+                        | "Libraries"
+                        | "Backups"
+                        | "preferences.json"
+                        | "downloads.json"
+                        | "ready"
+                )
+            )
+        {
+            continue;
+        }
+        if n == "keychain-host" {
+            continue;
+        }
+        let ty = item.file_type()?;
+        require(
+            ty.is_dir() || ty.is_file(),
+            "目录包含链接或特殊文件，迁移已停止",
+        )?;
+        if ty.is_dir() {
+            visit(root, &p, f)?
+        } else {
+            f(&p)?
+        }
+    }
+    Ok(())
 }
 struct Session {
     id: String,
@@ -71,8 +129,14 @@ impl Locations {
         let entries: Vec<Place> = if path.try_exists()? {
             let rows: Vec<Place> = serde_json::from_slice(&fs::read(&path)?)?;
             require(
-                rows.first()
-                    .is_some_and(|p| p.id == PRIMARY && p.path == primary.home),
+                rows.first().is_some_and(|p| {
+                    p.id == PRIMARY
+                        && (if p.managed {
+                            p.path == primary.home
+                        } else {
+                            p.path.is_absolute()
+                        })
+                }),
                 "媒体库清单与应用目录不符",
             )?;
             for p in rows.iter().skip(1) {
@@ -88,6 +152,7 @@ impl Locations {
                 name: "本机媒体库".into(),
                 path: primary.home.clone(),
                 managed: true,
+                removed: false,
             }]
         };
         let registry = Self {
@@ -124,6 +189,7 @@ impl Locations {
             name: name.into(),
             path: rt.home.clone(),
             managed: true,
+            removed: false,
         };
         place.check()?;
         let ticket = token();
@@ -138,9 +204,13 @@ impl Locations {
     pub fn source(&self, id: &str) -> Result<Arc<Runtime>> {
         let s = self.state.lock().map_err(|_| EXPIRED)?;
         require(s.active.is_none(), "请先退出当前库")?;
-        let p = s.entries.iter().find(|v| v.id == id).ok_or(EXPIRED)?;
+        let p = s
+            .entries
+            .iter()
+            .find(|v| v.id == id && !v.removed)
+            .ok_or(EXPIRED)?;
         p.check()?;
-        if id == PRIMARY {
+        if id == PRIMARY && p.managed {
             return Ok(self.primary.clone());
         }
         let mut rt = Runtime::existing(p.path.clone(), self.primary.legacy.clone())?;
@@ -192,6 +262,75 @@ impl Locations {
             s.active = None;
             return Ok(Value::Null);
         }
+        if matches!(action, "detach" | "reattach" | "capacity" | "relocate") {
+            require(
+                s.active.is_none() && !self.primary.transferring(),
+                "请先退出媒体库并完成下载",
+            )?;
+            let mut next = s.entries.clone();
+            let index = next.iter().position(|p| p.id == req["id"]).ok_or(EXPIRED)?;
+            let p = &next[index];
+            if matches!(action, "detach" | "reattach") {
+                if action == "reattach" {
+                    p.check()?;
+                }
+                next[index].removed = action == "detach";
+            } else {
+                p.check()?;
+                let root = &p.path;
+                if action == "capacity" {
+                    let mut total = 0;
+                    let mut count = 0;
+                    visit(root, root, &mut |file| {
+                        total += file.metadata()?.len();
+                        count += 1;
+                        Ok(())
+                    })?;
+                    return Ok(json!({"bytes":total,"files":count,"path":root}));
+                }
+                let raw = PathBuf::from(media::arg(req, "path")?);
+                require(
+                    raw.is_absolute() && raw.symlink_metadata()?.is_dir(),
+                    "请选择实际目录",
+                )?;
+                let dest = raw.canonicalize()?;
+                for base in next.iter().map(|p| &p.path).chain([
+                    &self.primary.home,
+                    &self.stable,
+                    &self.primary.legacy,
+                ]) {
+                    require(
+                        !dest.starts_with(base) && !base.starts_with(&dest),
+                        "不能与已有库重叠",
+                    )?;
+                }
+                require(fs::read_dir(&dest)?.next().is_none(), "请选择空目录")?;
+                let stage = tempfile::tempdir_in(&dest)?;
+                let target = stage.path().join("Library");
+                fs::create_dir(&target)?;
+                visit(root, root, &mut |file| {
+                    let out = target.join(file.strip_prefix(root)?);
+                    fs::create_dir_all(out.parent().ok_or(OFFLINE)?)?;
+                    let mut f = fs::File::create_new(&out)?;
+                    std::io::copy(&mut fs::File::open(file)?, &mut f)?;
+                    f.sync_all()?;
+                    require(
+                        crate::paths::checksum(file)? == crate::paths::checksum(&out)?,
+                        "目录校验失败",
+                    )
+                })?;
+                fs::write(target.join(MARKER), &p.id)?;
+                drop(media::db(&target)?);
+                let final_path = dest.join(format!("Omni-{}", crate::token()));
+                fs::rename(&target, &final_path)?;
+                next[index].path = final_path;
+                next[index].managed = false;
+                next[index].check()?;
+            }
+            self.save(&next)?;
+            s.entries = next;
+            return Ok(s.entries[index].view());
+        }
         if action == "rename" || action == "create" {
             let name = media::name(media::arg(req, "name")?)?;
             require(
@@ -206,7 +345,7 @@ impl Locations {
             if action == "rename" {
                 let p = next
                     .iter_mut()
-                    .find(|p| p.id == req["id"])
+                    .find(|p| p.id == req["id"] && !p.removed)
                     .ok_or("未找到媒体库")?;
                 p.name = name.into();
                 self.save(&next)?;
@@ -276,6 +415,7 @@ impl Locations {
                 id: id.clone(),
                 name: name.into(),
                 managed,
+                removed: false,
                 path,
             };
             next.push(place.clone());
@@ -301,11 +441,11 @@ impl Locations {
         let place = s
             .entries
             .iter()
-            .find(|p| p.id == req["id"])
+            .find(|p| p.id == req["id"] && !p.removed)
             .ok_or("未找到媒体库")?
             .clone();
         place.check()?;
-        let rt = if place.id == PRIMARY {
+        let rt = if place.id == PRIMARY && place.managed {
             self.primary.clone()
         } else {
             let mut rt = Runtime::existing(place.path.clone(), self.primary.legacy.clone())?;
@@ -327,6 +467,32 @@ mod tests {
             Runtime::new(p.join("existing"), p.join("legacy"))?,
             p.join("stable"),
         )
+    }
+    #[test]
+    fn management_relocation() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let p = tmp.path().canonicalize()?;
+        let loc = registry(&p)?;
+        let src = p.join("existing/Media");
+        fs::create_dir_all(&src)?;
+        fs::write(src.join("sample"), b"keep")?;
+        let target = p.join("new");
+        fs::create_dir(&target)?;
+        let op = |action: &str| loc.request(&json!({"action":action,"id":"primary","path":target}));
+        assert!(op("capacity")?["bytes"].as_u64().unwrap() >= 4);
+        op("relocate")?;
+        op("detach")?;
+        assert!(op("enter").is_err());
+        op("reattach")?;
+        let next = registry(&p)?;
+        let v = next.request(&json!({"action":"enter","id":"primary"}))?;
+        let rt = next.resolve(v["session"].as_str().unwrap())?;
+        assert!(rt.home.starts_with(target));
+        assert_eq!(
+            fs::read(rt.home.join("Media/sample"))?,
+            fs::read(src.join("sample"))?
+        );
+        Ok(())
     }
     #[test]
     fn isolated_roots_and_stale_session() -> Result<()> {

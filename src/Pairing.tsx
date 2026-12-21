@@ -8,7 +8,15 @@ import type { Visit, Place } from './Places'
 import { size, usePlace } from './api'
 import './pairing.css'
 type CloudSpace = { id: string; name: string; encrypted: boolean; head: string }
-export type Paired = { pending?: boolean; id: string; name: string; status: string; address: string }
+export type Paired = {
+  paused?: boolean
+  unpaired?: boolean
+  pending?: boolean
+  id: string
+  name: string
+  status: string
+  address: string
+}
 export const pair = <T,>(action: string, args: object = {}) =>
   invoke<T>('paired', { req: { action, ...args } })
 const newId = () => crypto.randomUUID().replaceAll('-', '')

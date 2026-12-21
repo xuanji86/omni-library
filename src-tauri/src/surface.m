@@ -319,3 +319,13 @@ void omni_watch_lock(void (*lock)(void)) {
                 lock();
               }];
 }
+
+// Rust supplies only a verified, unreferenced managed file under Media/.
+bool omni_trash_managed(const char *path) {
+  @autoreleasepool {
+    NSString *file = [NSString stringWithUTF8String:path];
+    if (!file) return false;
+    return [[NSFileManager defaultManager] trashItemAtURL:[NSURL fileURLWithPath:file]
+                                        resultingItemURL:nil error:nil];
+  }
+}

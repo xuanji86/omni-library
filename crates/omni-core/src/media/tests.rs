@@ -402,3 +402,162 @@ fn cast_pages_track_edits_and_visibility() -> Result<()> {
     assert!(!query(0)?.to_string().contains(&show));
     Ok(())
 }
+
+#[test]
+fn management_audiobooks() -> Result<()> {
+    let (tmp, rt) = fixture()?;
+    let shelf = create(&rt, "audiobook", "音频")?;
+    let dest = create(&rt, "audiobook", "目标")?;
+    let other = create(&rt, "music", "曲目")?;
+    let paths = (0..4)
+        .map(|n| tmp.path().join(format!("{n}.flac")))
+        .collect::<Vec<_>>();
+    for (n, p) in paths.iter().enumerate() {
+        fs::write(p, format!("fLaC-{n}"))?;
+    }
+    let one = rt.request(
+        "media_add",
+        json!({"shelf":shelf,"title":"第一章","collection":"合成书","path":paths[0]}),
+    )?;
+    let id = &one["id"];
+    let add = json!({"shelf":shelf,"title":"第二章","appendTo":id,"path":paths[1]});
+    assert_eq!(rt.request("media_add", add.clone())?["id"], *id);
+    let view = || rt.request("libraries", json!({"action":"browse"}));
+    let data = view()?;
+    let files = &data["items"][0]["assets"];
+    let a = &files[0]["chapter"];
+    let b = &files[1]["chapter"];
+    let v = rt.request(
+        "media_add",
+        json!({"shelf":shelf,"title":"副本","work":id,"chapter":a,"path":paths[2]}),
+    )?;
+    let act = |cmd: &str, mut args: Value| {
+        args["action"] = json!("manage");
+        args["shelf"] = json!(shelf);
+        args["cmd"] = json!(cmd);
+        if args["ids"].is_null() {
+            args["ids"] = json!([id]);
+        }
+        rt.request("media", args)
+    };
+    act("preferred", json!({"asset":v["asset"]}))?;
+    assert_eq!(view()?["items"][0]["assets"][0]["id"], v["asset"]);
+    act("removeVersion", json!({"asset":v["asset"]}))?;
+    let reorder = json!({"chapters":[b,a],"before":[a,b],"rows":[{"number":1,"title":"改名"},{"number":2,"title":"末尾"}]});
+    act("chapters", reorder.clone())?;
+    assert!(act("chapters", reorder).is_err());
+    assert_eq!(view()?["items"][0]["assets"][0]["chapterTitle"], "改名");
+    act("finish", json!({}))?;
+    assert_eq!(view()?["items"][0]["finished"], true);
+    act("reset", json!({}))?;
+    act("split", json!({"chapters":[b],"title":"拆分"}))?;
+    let split = view()?;
+    let second = &split["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] != *id)
+        .unwrap()["id"];
+    act("copy", json!({"target":dest}))?;
+    assert!(act("move", json!({"ids":[second,id],"target":dest})).is_err());
+    assert!(act("move", json!({"target":other})).is_err());
+    act("merge", json!({"ids":[id,second]}))?;
+    act("removeChapters", json!({"chapters":[a]}))?;
+    act("move", json!({"target":dest}))?;
+    rt.request(
+        "media",
+        json!({"action":"manage","shelf":dest,"cmd":"remove","ids":[id]}),
+    )?;
+    assert_eq!(view()?["items"].as_array().unwrap().len(), 1);
+    rt.request("libraries", json!({"action":"archive","id":dest}))?;
+    rt.request(
+        "media",
+        json!({"action":"manage","shelf":dest,"cmd":"deleteShelf","confirm":true}),
+    )?;
+    assert!(paths.iter().all(|p| p.exists()));
+    assert!(view()?["items"].as_array().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn management_repair_convert_and_cleanup() -> Result<()> {
+    let (tmp, rt) = fixture()?;
+    let shelf = create(&rt, "music", "样本")?;
+    let dest = create(&rt, "music", "副库")?;
+    let path = tmp.path().join("1.flac");
+    fs::write(&path, b"fLaC-test")?;
+    let args = json!({"shelf":shelf,"title":"样本","path":path});
+    let item = rt.request("media_add", args.clone())?;
+    let id = &item["asset"];
+    let dir = tmp.path().join("audio");
+    fs::create_dir(&dir)?;
+    let moved = dir.join("moved.flac");
+    fs::rename(&path, &moved)?;
+    fs::write(dir.join("2.flac"), b"fLaC-next")?;
+    let scan = rt.request(
+        "media_files",
+        json!({"action":"scan","path":dir,"shelf":shelf}),
+    )?;
+    assert_eq!(scan["new"].as_array().unwrap().len(), 1);
+    assert_eq!(scan["links"][0]["id"], *id);
+    rt.request(
+        "media_files",
+        json!({"action":"repair","links":scan["links"],"shelf":shelf}),
+    )?;
+    let convert = |copy: bool| {
+        rt.request(
+            "media_files",
+            json!({"action":"convert","shelf":shelf,"asset":id,"copy":copy,"path":path}),
+        )
+    };
+    convert(true)?;
+    convert(false)?;
+    convert(true)?;
+    let managed = asset(&rt.home, id.as_str().unwrap(), true)?;
+    let key = managed.file_name().unwrap().to_str().unwrap();
+    let operate = |lib: &str, cmd: &str, w: &Value| {
+        rt.request(
+            "media",
+            json!({"action":"manage","shelf":lib,"ids":[w],"cmd":cmd,"target":dest}),
+        )
+    };
+    let clone = operate(&shelf, "copy", &item["id"])?;
+    operate(&shelf, "remove", &item["id"])?;
+    assert!(trash_copy(&rt, key, |_| panic!()).is_err());
+    operate(&dest, "remove", &clone["created"][0])?;
+    assert!(managed.exists());
+    trash_copy(&rt, key, |p| Ok(fs::rename(p, tmp.path().join("trash"))?))?;
+    assert!(!managed.exists() && path.exists() && moved.exists());
+    assert_ne!(rt.request("media_add", args)?["status"], "duplicate");
+    Ok(())
+}
+
+#[test]
+fn management_large_book_preserves_originals() -> Result<()> {
+    let (tmp, rt) = fixture()?;
+    let shelf = create(&rt, "audiobook", "长篇测试")?;
+    let mut sources = vec![];
+    for n in 1..=1491 {
+        let path = tmp.path().join(format!("chapter-{n}.flac"));
+        let bytes = format!("fLaC-{n}");
+        fs::write(&path, &bytes)?;
+        rt.request("media_add",json!({"shelf":shelf,"title":format!("合成章节{n}"),"collection":"测试长篇","number":n,"path":path}))?;
+        sources.push((path, bytes));
+    }
+    let view = || rt.request("libraries", json!({"action":"browse"}));
+    let data = view()?;
+    let works = data["items"].as_array().unwrap();
+    assert_eq!(works.len(), 1);
+    assert_eq!(works[0]["assets"].as_array().unwrap().len(), 1491);
+    let now = std::time::Instant::now();
+    rt.request(
+        "media",
+        json!({"action":"manage","cmd":"remove","shelf":shelf,"ids":[works[0]["id"]]}),
+    )?;
+    eprintln!("1491 chapters removed in {:?}", now.elapsed());
+    assert!(view()?["items"].as_array().unwrap().is_empty());
+    for (p, expected) in sources {
+        assert_eq!(fs::read_to_string(p)?, expected);
+    }
+    Ok(())
+}
