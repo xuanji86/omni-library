@@ -33,7 +33,7 @@ const fixtures = {
 }
 const allowed = [
   /^scripts\/ios-(?:sim|build)\.sh$/,
-  /^src-tauri\/(?:Info\.plist|icons\/omni-ios\.svg)$/,
+  /^src-tauri\/(?:Info\.plist|windows-app-manifest\.xml|icons\/omni-ios\.svg)$/,
   /^src-tauri\/gen\/apple\/(?:\.gitignore|project\.yml|Podfile|ExportOptions\.plist|LaunchScreen\.storyboard)$/,
   /^src-tauri\/gen\/apple\/Assets\.xcassets\/(?:AppIcon\.appiconset\/)?Contents\.json$/,
   /^src-tauri\/gen\/apple\/Sources\/omni-library\/(?:main\.mm|bindings\/bindings\.h)$/,

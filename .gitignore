@@ -82,3 +82,4 @@
 !/src-tauri/Info.plist
 
 !/scripts/ios-build.sh
+!/src-tauri/windows-app-manifest.xml
