@@ -119,6 +119,14 @@ unsafe impl Sync for Advert {}
 impl Advert {
     pub fn new(port: u16, txt: &[u8]) -> Result<Self, String> {
         let kind = CString::new(SERVICE).unwrap();
+        // The installed Mac app may already advertise under the computer name.
+        // Isolate concurrent test instances without changing production discovery.
+        #[cfg(test)]
+        let instance = CString::new(format!("Omni QA {} {port}", std::process::id())).unwrap();
+        #[cfg(test)]
+        let name = instance.as_ptr();
+        #[cfg(not(test))]
+        let name = std::ptr::null();
         let mut r: Ref = std::ptr::null_mut();
         // SAFETY: all pointers outlive the synchronous call; a null callback
         // is allowed and means no reply is ever processed for this ref.
@@ -127,7 +135,7 @@ impl Advert {
                 &mut r,
                 0,
                 0,
-                std::ptr::null(),
+                name,
                 kind.as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
