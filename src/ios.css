@@ -174,9 +174,6 @@ html.ios .ob-compact {
   html.ios .omni-browser {
     --ios-toolbar: 113px;
   }
-  html.ios :is(.ob-sidebar, .omni-browser > .ob-backdrop, .omni-browser > article) {
-    top: var(--ios-toolbar);
-  }
   html.ios .ob-toolbar {
     padding: 6px 16px 10px;
     gap: 8px 6px;
@@ -424,15 +421,30 @@ html.ios .place-heading p {
   }
 }
 @media (max-width: 980px) {
+  /* The second grid row already begins after the toolbar. Applying the
+     header height again leaves a band of covers above the open panel. */
   html.ios .omni-browser > article {
-    top: var(--ios-toolbar);
+    grid-area: 2 / 1 / 3 / -1;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 850px) {
   html.ios .omni-browser .ob-sidebar,
   html.ios .omni-browser > .ob-backdrop {
-    top: var(--ios-toolbar);
     position: absolute;
+    grid-area: 2 / 1 / 3 / -1;
+    top: 0;
+    bottom: 0;
+  }
+  html.ios .omni-browser > .ob-backdrop {
+    inset: 0;
+  }
+  html.ios .omni-browser > .ob-sidebar {
+    overscroll-behavior: contain;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    box-shadow: 6px 0 24px #0002;
   }
 }
 @media (max-width: 670px) {
@@ -622,4 +634,36 @@ html.ios .place-heading p {
   html.ios .mh .ob-toolbar > strong {
     font-size: 15px;
   }
+}
+
+html.ios .ob-sidebar {
+  gap: 5px;
+  font-size: 15px;
+}
+html.ios .ob-sidebar h4 {
+  font-size: 13px;
+  margin: 6px 6px 3px;
+}
+html.ios .ob-sidebar :is(.ob-shelf, .ob-series button, select, input[type='search']) {
+  height: 44px;
+  min-height: 44px;
+}
+html.ios .ob-sidebar :is(.ob-shelf, .ob-series button) {
+  font-size: 16px;
+  border-radius: 11px;
+  padding-inline: 10px;
+}
+html.ios .ob-sidebar .ob-shelf em {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+html.ios .ob-sidebar .ob-cats button {
+  min-height: 40px;
+  font-size: 14px;
+}
+html.ios .ob-sidebar label {
+  min-height: 36px;
+}
+html.ios .ob-sidebar hr {
+  margin-block: 6px;
 }
