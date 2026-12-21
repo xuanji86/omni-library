@@ -1,7 +1,7 @@
 import { ToolbarSearch } from './ToolbarSearch'
 import { Ellipsis, LockKeyhole } from 'lucide-react'
 import { Server as ServerIcon, RefreshCw as RefreshIcon } from 'lucide-react'
-import { ios, remote } from './connection'
+import { ios, iphone, remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from 'react'
@@ -642,7 +642,7 @@ export function Browser(p: Props) {
     }
   })
   const filters: [string, Partial<Filters>][] = []
-  if (f.q && !ios) filters.push([f.q, { q: '' }])
+  if (f.q && (!ios || iphone)) filters.push([f.q, { q: '' }])
   if (f.shelf) filters.push([t(shelfNames[f.shelf]), { shelf: '' }])
   if (f.series) filters.push([f.series, { series: '' }])
   if (f.lang) filters.push([t(languages[f.lang] || f.lang), { lang: '' }])
@@ -771,7 +771,7 @@ export function Browser(p: Props) {
           <ServerIcon />
           {remote && t('服务端')}
         </button>
-        {remote && (
+        {remote && !iphone && (
           <button title={t('刷新书库')} aria-label={t('刷新书库')} onClick={() => display('refresh')}>
             <RefreshIcon />
           </button>
@@ -868,9 +868,11 @@ export function Browser(p: Props) {
         </div>
         {ios && (
           <div className="ob-capsule ob-compact">
-            <button aria-label={t('本地导入')} onClick={() => display('import')}>
-              <ArrowDownToLine />
-            </button>
+            {!iphone && (
+              <button aria-label={t('本地导入')} onClick={() => display('import')}>
+                <ArrowDownToLine />
+              </button>
+            )}
             <div className="ob-anchor">
               <button
                 className="ob-menu-trigger"
@@ -883,6 +885,21 @@ export function Browser(p: Props) {
               </button>
               {menu === 'more' && (
                 <div className="ob-menu">
+                  {iphone && (
+                    <>
+                      <button onClick={() => display('import')}>
+                        <ArrowDownToLine />
+                        {t('本地导入')}
+                      </button>
+                      {remote && (
+                        <button onClick={() => display('refresh')}>
+                          <RefreshIcon />
+                          {t('刷新书库')}
+                        </button>
+                      )}
+                      <hr />
+                    </>
+                  )}
                   {modes.map(([name, title]) => (
                     <button key={name} onClick={() => p.saveView({ layout: name })}>
                       {mode === name ? <Check /> : <span />}
@@ -1139,7 +1156,7 @@ export function Browser(p: Props) {
               </button>
             ))}
           </div>
-          {(!!filters.length || (!ios && !!f.q)) && (
+          {(filters.length > (iphone && f.q ? 1 : 0) || (!ios && !!f.q)) && (
             <button onClick={() => apply(all)}>{t('清除全部')}</button>
           )}
           <span aria-live="polite">{bookCount(result.rows.length, t)}</span>

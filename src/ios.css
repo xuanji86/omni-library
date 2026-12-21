@@ -667,3 +667,75 @@ html.ios .ob-sidebar label {
 html.ios .ob-sidebar hr {
   margin-block: 6px;
 }
+
+/* iPhone swaps the navigation controls for an inline field. The grid keeps
+   the same single toolbar row, even with the keyboard open. */
+html.ios .omni-browser:has(.phone-find, .phone-find-open) {
+  --ios-toolbar: 60px;
+}
+html.ios .omni-browser .ob-toolbar:has(.phone-find, .phone-find-open) {
+  flex-wrap: nowrap;
+  padding: 8px 14px;
+  gap: 6px;
+}
+html.ios .ob-toolbar:has(.phone-find) .ob-compact {
+  order: 1;
+  margin: 0;
+}
+html.ios .ob-toolbar:has(.phone-find) > strong {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  font-size: 17px;
+}
+html.ios .ob-toolbar button.phone-find[data-filtered='true'] {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+html.ios .ob-toolbar:has(> .phone-find-open) > :not(.phone-find-open) {
+  display: none;
+}
+html.ios .ob-toolbar .phone-find-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+html.ios .ob-toolbar .phone-find-open :is(.ob-search, .mh-search) {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  height: 44px;
+}
+html.ios .ob-toolbar .phone-find-open button.find-done {
+  font-size: 16px;
+  min-width: 44px;
+  padding: 0;
+  background: none;
+  color: light-dark(#0066cc, #69aeff);
+}
+html.ios .phone-query span,
+html.ios .ob-chips button {
+  max-width: 45vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.ios .phone-query span {
+  max-width: 28vw;
+}
+html.ios .ob-main:has(.mh-actions) .mh-actions .phone-query {
+  min-height: 32px;
+  gap: 5px;
+}
+@media (max-width: 375px) {
+  html.ios .omni-browser.mh .ob-toolbar:has(.phone-find) {
+    gap: 3px;
+    padding-inline: 6px;
+  }
+  html.ios .mh .ob-toolbar:has(.phone-find) > strong {
+    font-size: 15px;
+  }
+}

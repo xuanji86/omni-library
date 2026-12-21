@@ -1,6 +1,7 @@
+import { flushSync } from 'react-dom'
 import { Search, X } from 'lucide-react'
 import { useRef, useState, type RefObject } from 'react'
-import { ios } from './connection'
+import { ios, iphone } from './connection'
 import { translator } from './i18n'
 
 export function ToolbarSearch({
@@ -24,7 +25,30 @@ export function ToolbarSearch({
   // Keep unfinished Pinyin out of the result list and navigation history.
   const [draft, compose] = useState<string>()
   const text = draft ?? value
-  return (
+  const [open, expand] = useState(false)
+  function dismiss() {
+    field.current?.blur()
+    expand(false)
+  }
+  if (iphone && !open)
+    return (
+      <button
+        type="button"
+        className="phone-find"
+        aria-label={t('搜索')}
+        aria-expanded={false}
+        data-filtered={!!value}
+        onClick={() => {
+          // WebKit only opens the software keyboard during the original tap.
+          flushSync(() => expand(true))
+          field.current?.focus()
+          field.current?.select()
+        }}
+      >
+        <Search aria-hidden="true" />
+      </button>
+    )
+  const input = (
     <div
       className={className}
       role="search"
@@ -61,7 +85,7 @@ export function ToolbarSearch({
           if (e.key === 'Enter' || e.key === 'Escape') {
             e.stopPropagation()
             e.preventDefault()
-            field.current?.blur()
+            dismiss()
           }
         }}
       />
@@ -80,6 +104,15 @@ export function ToolbarSearch({
           <X />
         </button>
       )}
+    </div>
+  )
+  if (!iphone) return input
+  return (
+    <div className="phone-find-open">
+      {input}
+      <button type="button" className="find-done" onClick={dismiss}>
+        {t('完成')}
+      </button>
     </div>
   )
 }

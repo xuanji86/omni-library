@@ -5,6 +5,7 @@ export const desktop = '__TAURI_INTERNALS__' in window
 // iPadOS WebKit reports a Mac platform; touch points tell it apart.
 export const ios =
   desktop && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))
+export const iphone = ios && /iPhone|iPod/.test(navigator.userAgent)
 export let remote: string | null = null
 let bearer = ''
 let space = 'primary'

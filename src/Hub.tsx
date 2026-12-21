@@ -43,7 +43,7 @@ import {
   X,
 } from 'lucide-react'
 import { useApi, usePlace, confirm, open, save, size, type Snapshot } from './api'
-import { desktop, ios, mediaFile, mediaURL, remote, stream, forgetFiles, picked } from './connection'
+import { desktop, ios, iphone, mediaFile, mediaURL, remote, stream, forgetFiles, picked } from './connection'
 import { Cover, Modal } from './ui'
 import { gridPlan, visibleRows } from './query'
 import { translator } from './i18n'
@@ -1098,14 +1098,20 @@ export function Hub({
             {t('立即锁定')}
           </button>
         )}
-        <div className="ob-capsule">
-          <button aria-pressed={!compact} title={t('网格')} onClick={() => layout(false)}>
-            <LayoutGrid />
+        {iphone ? (
+          <button aria-label={t(compact ? '网格' : '列表')} onClick={() => layout(!compact)}>
+            {compact ? <LayoutGrid /> : <List />}
           </button>
-          <button aria-pressed={compact} title={t('列表')} onClick={() => layout(true)}>
-            <List />
-          </button>
-        </div>
+        ) : (
+          <div className="ob-capsule">
+            <button aria-pressed={!compact} title={t('网格')} onClick={() => layout(false)}>
+              <LayoutGrid />
+            </button>
+            <button aria-pressed={compact} title={t('列表')} onClick={() => layout(true)}>
+              <List />
+            </button>
+          </div>
+        )}
         <div className="ob-capsule">
           <button
             aria-label={t(inPrivate ? '选择媒体文件…' : '新建库')}
@@ -1264,6 +1270,19 @@ export function Hub({
               : current?.name || t(kind ? kinds[kind][0] : favorites ? '我的收藏' : '全部媒体')}
           </b>
           <small>{wall.length}</small>
+          {iphone && query && (
+            <button
+              className="phone-query"
+              aria-label={t('清空搜索')}
+              onClick={() => {
+                search('')
+                view.scroll = 0
+              }}
+            >
+              <span>{query}</span>
+              <X />
+            </button>
+          )}
           <span className="grow" />
           {media && current && (
             <button disabled={busy} onClick={() => panel({ shelf: current })}>
