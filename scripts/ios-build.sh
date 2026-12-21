@@ -56,7 +56,7 @@ done
 test "$(plutil -extract DTPlatformName raw "$plist")" = iphoneos
 test "$(plutil -extract UIDeviceFamily json -o - "$plist")" = '[1,2]'
 test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$(node -p "require('./src-tauri/tauri.conf.json').identifier")"
-xcrun lipo -verify_arch arm64 "$app/Omni Library"
+xcrun lipo "$app/Omni Library" -verify_arch arm64
 if [[ -n "$(find "$app" \( -name _CodeSignature -o -name '*.mobileprovision' -o -name '*.p12' \) -print)" ]] ||
    codesign -d "$app" 2>/dev/null; then
   echo "Refusing to package signing material in the public IPA" >&2
