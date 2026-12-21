@@ -1,3 +1,4 @@
+import { useTransport } from './Playback'
 import { useScrub } from './useScrub'
 import { usePlace } from './api'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -33,7 +34,12 @@ function sendAt(location: string, session: string, req: object) {
   return result
 }
 
-export function useNativeAudio(t: (s: string) => string, secret = false) {
+export function useNativeAudio(
+  t: (s: string) => string,
+  secret = false,
+  chapter?: { previous?: () => void; next?: () => void },
+) {
+  const player = useTransport()
   const location = usePlace()
   const send = (session: string, req: object) => sendAt(location, session, req)
   const current = useRef<Track | undefined>(undefined)
@@ -69,6 +75,7 @@ export function useNativeAudio(t: (s: string) => string, secret = false) {
     // A seek replaces the decoder, not the track. Keep the range and
     // target stable and never write the outgoing decoder's old position.
     close(duration === 0)
+    player.start()
     const track: Track = {
       session: crypto.randomUUID(),
       file,
@@ -106,6 +113,7 @@ export function useNativeAudio(t: (s: string) => string, secret = false) {
           close(false)
           show(undefined)
           end()
+          if (!current.current) player.end()
           return
         }
         show(data)
@@ -121,6 +129,7 @@ export function useNativeAudio(t: (s: string) => string, secret = false) {
       if (current.current !== track) return
       close(true)
       show(undefined)
+      player.end()
       error()
     }
     track.failed = failed
@@ -158,6 +167,32 @@ export function useNativeAudio(t: (s: string) => string, secret = false) {
       track.wake?.()
     }
   }
+  useLayoutEffect(() => {
+    if (!track || !status || status.loading) return
+    player.publish(
+      {
+        position: status.position,
+        duration: status.duration,
+        rate: track.paused ? 0 : 1,
+        subtitle: track.file.chapterTitle,
+        previous: !!chapter?.previous,
+        next: !!chapter?.next,
+      },
+      ({ action, value }) => {
+        if (
+          action === 'toggle' ||
+          (action === 'play' && track.paused) ||
+          (action === 'pause' && !track.paused)
+        )
+          toggle()
+        if (action === 'seek') seek(value)
+        if (action === 'back' || action === 'forward')
+          seek(Math.max(0, status.position + (action === 'back' ? -15 : 15)))
+        if (action === 'previous') chapter?.previous?.()
+        if (action === 'next') chapter?.next?.()
+      },
+    )
+  })
   const controls = track && status && (
     <div className="native-audio">
       <button

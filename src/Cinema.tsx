@@ -1,3 +1,5 @@
+import { useTransport } from './Playback'
+import { createPortal } from 'react-dom'
 import { useScrub } from './useScrub'
 import { usePlace } from './api'
 import { invoke } from '@tauri-apps/api/core'
@@ -130,7 +132,10 @@ export function VideoButton({
   system?: () => void
   autoStart?: boolean
 }) {
-  const [dialog, show] = useState<'install' | 'play' | undefined>(autoStart ? 'play' : undefined),
+  const transport = useTransport()
+  const [dialog, show] = useState<'install' | 'play' | undefined>(
+      autoStart && transport.revision === 0 ? 'play' : undefined,
+    ),
     [error, fail] = useState(''),
     [inside, prefer] = useState(builtin)
   const active = useRef(true)
@@ -173,12 +178,22 @@ export function VideoButton({
           <Components t={t} done={() => show('play')} />
         </Modal>
       )}
-      {dialog === 'play' && <Cinema source={source} t={t} close={() => show(undefined)} />}
+      {dialog === 'play' &&
+        createPortal(<Cinema source={source} t={t} close={() => show(undefined)} />, document.body)}
     </>
   )
 }
 function Cinema({ source, t, close }: { source: Source; t: T; close: () => void }) {
   const location = usePlace()
+  const transport = useTransport()
+  const [mini, compact] = useState(false)
+  function minimize() {
+    const el = dialog.current!
+    if (mini) el.showModal()
+    else el.close()
+    compact(!mini)
+  }
+
   const frame = useRef<HTMLDivElement>(null),
     dialog = useRef<HTMLDialogElement>(null)
   const [status, update] = useState<Status>(),
@@ -217,6 +232,7 @@ function Cinema({ source, t, close }: { source: Source; t: T; close: () => void 
   useLayoutEffect(() => {
     const el = dialog.current!,
       surface = frame.current!
+    transport.start()
     el.showModal()
     surface.focus()
     let disposed = false,
@@ -326,6 +342,7 @@ function Cinema({ source, t, close }: { source: Source; t: T; close: () => void 
     return () => {
       cleanup()
       window.removeEventListener('pagehide', cleanup)
+      transport.end()
       el.close()
     }
   }, [])
@@ -336,6 +353,33 @@ function Cinema({ source, t, close }: { source: Source; t: T; close: () => void 
       command('pause')
     } else command('pause')
   }
+  useLayoutEffect(() => {
+    if (!status?.ready || error) return
+    transport.publish(
+      {
+        duration: status.duration,
+        position: status.position,
+        rate: status.paused || status.ended ? 0 : status.speed || 1,
+        video: true,
+        next: !!source.next,
+      },
+      ({ action, value }) => {
+        if (
+          action === 'toggle' ||
+          (action === 'play' && (status.paused || status.ended)) ||
+          (action === 'pause' && !status.paused && !status.ended)
+        )
+          toggle()
+        if (action === 'seek') seek(value)
+        if (action === 'forward' || action === 'back')
+          seek(status.position + (action === 'forward' ? 15 : -15))
+        if (action === 'next' && source.next) {
+          close()
+          source.next()
+        }
+      },
+    )
+  })
   const savedVolume = useRef(100)
   const [adjust, adjustDelay] = useState(false)
   const delay = status?.delay ?? 0
@@ -370,18 +414,18 @@ function Cinema({ source, t, close }: { source: Source; t: T; close: () => void 
   }
   return (
     <dialog
-      className="cinema"
+      className={'cinema' + (mini ? ' cinema-mini' : '')}
       ref={dialog}
       onCancel={(e) => {
         e.stopPropagation()
         e.preventDefault()
-        close()
+        minimize()
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation()
           e.preventDefault()
-          close()
+          minimize()
           return
         }
         if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('select,input')) return
@@ -410,8 +454,11 @@ function Cinema({ source, t, close }: { source: Source; t: T; close: () => void 
       }}
     >
       <div className="cinema-head" data-tauri-drag-region>
-        <button onClick={close} aria-label={t('返回')}>
-          <ArrowLeft />
+        <button onClick={minimize} aria-label={t(mini ? '展开播放器' : '返回')}>
+          {mini ? <Maximize /> : <ArrowLeft />}
+        </button>
+        <button onClick={close} aria-label={t('停止播放')}>
+          ×
         </button>
         <strong>{source.title}</strong>
         {source.secret && (

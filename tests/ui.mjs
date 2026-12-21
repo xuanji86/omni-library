@@ -133,6 +133,9 @@ try {
   await p.getByRole('heading', { name: '选择书库' }).waitFor()
   await snap('books-picker')
   await click('旅行阅读')
+  await btn('返回上一级').click()
+  await p.getByRole('heading', { name: '选择书库' }).waitFor()
+  await click('旅行阅读')
   await p.getByText('书库为空').waitFor()
   await click('媒体库')
   await p.getByRole('heading', { name: '选择书库' }).waitFor()
@@ -536,6 +539,10 @@ try {
     assert.equal(await p.evaluate(() => window.seekCount), 2)
     console.log('PASS timeline previews during drag, commits once and clamps outside the bar')
     await click('返回')
+    await p.locator('.cinema-mini').waitFor()
+    await click('展开播放器')
+    await p.locator('.cinema[open]').waitFor()
+    await click('停止播放')
     await hidden()
     // Exercise a real import and its asynchronous queue in a locked-capable
     // library. The network seam above supplies only synthetic film data.

@@ -7,6 +7,7 @@ fn main() {
             .flag("-fblocks")
             .flag("-Wno-deprecated-declarations")
             .compile("omni_surface");
+        println!("cargo:rustc-link-lib=framework=MediaPlayer");
         println!("cargo:rustc-link-lib=framework=AppKit");
         println!("cargo:rustc-link-lib=framework=OpenGL");
     }

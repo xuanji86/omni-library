@@ -113,6 +113,7 @@
   height: 100%;
 }
 .ob-capsule,
+.ob-toolbar .book-up,
 .ob-toolbar .ob-leading button,
 .ob-search,
 .ob-toolbar > .ob-anchor > .ob-menu-trigger {
@@ -137,6 +138,7 @@
   border-radius: 18px;
   padding: 0;
 }
+.ob-toolbar .book-up,
 .ob-toolbar .ob-leading button {
   width: 36px;
 }

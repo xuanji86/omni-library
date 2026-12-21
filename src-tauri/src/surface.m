@@ -329,3 +329,65 @@ bool omni_trash_managed(const char *path) {
                                         resultingItemURL:nil error:nil];
   }
 }
+
+// Only the current transport owns the global MediaPlayer commands. Keep the
+// opaque handler tokens so clearing playback does not remove another handler.
+#import <MediaPlayer/MediaPlayer.h>
+typedef void (*MediaAction)(const char *, const char *, double);
+static NSMutableArray *bindings;
+static NSString *owner;
+static void bindCommand(MPRemoteCommand *cmd, NSString *action, MediaAction emit) {
+  cmd.enabled = YES;
+  NSString *ticket = owner;
+  id token = [cmd addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+    double pos = [event isKindOfClass:MPChangePlaybackPositionCommandEvent.class]
+        ? ((MPChangePlaybackPositionCommandEvent *)event).positionTime : 0;
+    emit(ticket.UTF8String, action.UTF8String, pos);
+    return MPRemoteCommandHandlerStatusSuccess;
+  }];
+  [bindings addObject:@[cmd, token]];
+}
+void omni_now(const char *json, MediaAction emit) {
+  NSDictionary *v = json ? [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+  MPNowPlayingInfoCenter *info = MPNowPlayingInfoCenter.defaultCenter;
+  MPRemoteCommandCenter *cmd = MPRemoteCommandCenter.sharedCommandCenter;
+  if (![owner isEqual:v[@"ticket"]]) {
+    for (NSArray *pair in bindings) {
+      MPRemoteCommand *control = pair[0];
+      [control removeTarget:pair[1]];
+      control.enabled = NO;
+    }
+    bindings = nil;
+    owner = [v[@"ticket"] copy];
+    if (!owner) {
+      info.playbackState = MPNowPlayingPlaybackStateStopped;
+      info.nowPlayingInfo = nil;
+      return;
+    }
+    bindings = [NSMutableArray array];
+    bindCommand(cmd.playCommand, @"play", emit);
+    bindCommand(cmd.pauseCommand, @"pause", emit);
+    bindCommand(cmd.togglePlayPauseCommand, @"toggle", emit);
+    bindCommand(cmd.stopCommand, @"stop", emit);
+    bindCommand(cmd.changePlaybackPositionCommand, @"seek", emit);
+    bindCommand(cmd.previousTrackCommand, @"previous", emit);
+    bindCommand(cmd.nextTrackCommand, @"next", emit);
+    cmd.skipBackwardCommand.preferredIntervals = @[@15];
+    cmd.skipForwardCommand.preferredIntervals = @[@15];
+    bindCommand(cmd.skipBackwardCommand, @"back", emit);
+    bindCommand(cmd.skipForwardCommand, @"forward", emit);
+  }
+  cmd.previousTrackCommand.enabled = [v[@"previous"] boolValue];
+  cmd.nextTrackCommand.enabled = [v[@"next"] boolValue];
+  cmd.changePlaybackPositionCommand.enabled = cmd.skipBackwardCommand.enabled =
+      cmd.skipForwardCommand.enabled = [v[@"duration"] doubleValue] > 0;
+  info.nowPlayingInfo = @{
+    MPMediaItemPropertyTitle:v[@"title"] ?: @"Omni Library",
+    MPMediaItemPropertyArtist:v[@"artist"] ?: @"",
+    MPNowPlayingInfoPropertyMediaType:@([v[@"video"] boolValue] ? MPNowPlayingInfoMediaTypeVideo : MPNowPlayingInfoMediaTypeAudio),
+    MPMediaItemPropertyPlaybackDuration:v[@"duration"] ?: @0,
+    MPNowPlayingInfoPropertyElapsedPlaybackTime:v[@"position"] ?: @0,
+    MPNowPlayingInfoPropertyPlaybackRate:v[@"rate"] ?: @0
+  };
+  info.playbackState = [v[@"rate"] doubleValue] > 0 ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;
+}

@@ -7,6 +7,7 @@ import type { CSSProperties, MouseEvent, PointerEvent, ReactNode } from 'react'
 import {
   AlignJustify,
   ArrowDown,
+  ArrowLeft,
   ArrowDownToLine,
   ArrowUp,
   BookMarked,
@@ -725,6 +726,14 @@ export function Browser(p: Props) {
             <PanelLeft />
           </button>
         </div>
+        <button
+          className="book-up"
+          aria-label={t('返回上一级')}
+          title={t('返回上一级')}
+          onClick={() => display('hub')}
+        >
+          <ArrowLeft />
+        </button>
         <div className="ob-capsule">
           <button
             title={t('返回')}

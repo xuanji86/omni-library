@@ -150,13 +150,6 @@ pub fn private_playing() -> bool {
             .is_some_and(|p| p.protected && unsafe { omni_is_playing() })
     })
 }
-pub fn close_private() {
-    PLAYER.with_borrow_mut(|p| {
-        if p.as_ref().is_some_and(|p| p.protected) {
-            p.take();
-        }
-    });
-}
 pub fn close() {
     PLAYER.with_borrow_mut(|p| {
         p.take();
@@ -238,7 +231,7 @@ fn dispatch(
             return Err("视频参数无效".into());
         }
         let all = win.state::<Locations>();
-        let rt = all.resolve(location)?;
+        let rt = all.playback(location)?;
         let home = &rt.home;
         if private && *home != all.primary.home {
             return Err("请返回原媒体库打开加密文件".into());
@@ -361,7 +354,7 @@ fn dispatch(
                 cmd(&["set", "sub-delay", &value.to_string()])
             }
             Action::Subtitle { file } if !p.private => {
-                let rt = win.state::<Locations>().resolve(location)?;
+                let rt = win.state::<Locations>().playback(location)?;
                 let sub = subtitles::attach(&rt, &p.file, &file)?;
                 p.add_subtitle(sub, true)?;
                 Ok(Value::Null)
@@ -380,7 +373,7 @@ pub async fn cinema(
     let loaded = if let Action::Open { file, private, .. } = &req {
         let all = window.state::<Locations>();
         let home = all.primary.home.clone();
-        let rt = all.resolve(&location).map_err(|e| e.to_string())?;
+        let rt = all.playback(&location).map_err(|e| e.to_string())?;
         let local = (!private).then(|| file.clone());
         Some(
             tauri::async_runtime::spawn_blocking(move || {

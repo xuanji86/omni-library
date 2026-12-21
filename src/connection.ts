@@ -10,6 +10,8 @@ export async function cloudSpaces<T>(call: object): Promise<T> {
   return (await request('spaces', JSON.stringify(call))).json()
 }
 export async function selectSpace(id: string) {
+  if (space === id) return
+  window.dispatchEvent(new Event('omni-stop'))
   if (desktop) await server('select', { address: remote, space: id })
   else if (id !== space) await stream('').catch(() => {})
   space = id
@@ -85,6 +87,7 @@ async function request(endpoint: string, body?: FormData | string, token = beare
   return response
 }
 export async function connect(address: string, token: string) {
+  window.dispatchEvent(new Event('omni-stop'))
   if (desktop) {
     await server('connect', { address, token })
     location.reload()
@@ -98,6 +101,7 @@ export async function connect(address: string, token: string) {
   remote = location.origin
 }
 export async function disconnect() {
+  window.dispatchEvent(new Event('omni-stop'))
   if (desktop) await server('disconnect')
   if (!desktop) await stream('').catch(() => {})
   bearer = ''

@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { PlaybackPlace, stopItems } from './Playback'
 import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { GripVertical } from 'lucide-react'
@@ -53,6 +55,7 @@ export function MediaManager({
   importNew: (paths: string[]) => void
   trash: boolean
 }) {
+  const place = useContext(PlaybackPlace)
   const { item: w, shelf: l } = state,
     shelf = l.id,
     audio = l.kind === 'audiobook',
@@ -108,6 +111,7 @@ export function MediaManager({
   function apply(cmd: string, args: object = {}, ask = '') {
     void run(async () => {
       if (ask && !(await confirm(ask))) return
+      if (!['star', 'edit', 'copy', 'renameVersion'].includes(cmd)) await stopItems(place, ids)
       await api('media', { action: 'manage', cmd, shelf, ids, ...args })
       await done()
     })

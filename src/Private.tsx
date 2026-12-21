@@ -1,3 +1,4 @@
+import { PlaybackSlot, stopPlayback } from './Playback'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
@@ -35,6 +36,7 @@ export function usePrivateSession() {
   const [revision, revise] = useState(0)
   const open = files !== undefined
   function clear() {
+    stopPlayback()
     clearCoverSession()
     epoch.current++
     revise(epoch.current)
@@ -316,10 +318,12 @@ export function PrivateDetail({ current, t, close }: { current: Item; t: T; clos
           </small>
         </div>
       </div>
-      {current.kind === 'video' && (
-        <VideoButton source={{ ...current, secret: true, save: (v) => progress(current, v) }} t={t} />
-      )}
-      {current.kind === 'audio' && <PrivateAudio t={t} file={current} save={(v) => progress(current, v)} />}
+      <PlaybackSlot id={'vault:' + current.id} title={current.title} secret>
+        {current.kind === 'video' && (
+          <VideoButton source={{ ...current, secret: true, save: (v) => progress(current, v) }} t={t} />
+        )}
+        {current.kind === 'audio' && <PrivateAudio t={t} file={current} save={(v) => progress(current, v)} />}
+      </PlaybackSlot>
       <div className="line wrap">
         <button
           disabled={busy}

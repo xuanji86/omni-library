@@ -242,3 +242,37 @@ dialog.cinema[open] {
     padding: 4px 12px 8px;
   }
 }
+dialog.cinema.cinema-mini:not([open]) {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  width: min(390px, 90vw);
+  height: 330px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  z-index: 90;
+  border-radius: 14px;
+  box-shadow: 0 5px 30px #0006;
+  background: #101010;
+  color: #eee;
+  --control: #ffffff17;
+  --sub: #bebebe;
+}
+.cinema-mini .cinema-head {
+  padding: 6px 12px;
+}
+.cinema-mini .cinema-controls {
+  padding: 6px 12px;
+}
+dialog.cinema-mini .transport .transport-tools,
+.cinema-mini .cinema-head small,
+.cinema-mini .sub-sync,
+dialog.cinema-mini .transport .sound {
+  display: none;
+}
+.cinema-mini .transport {
+  display: flex;
+  justify-content: center;
+}
+body:has(.cinema-mini) .playback-dock {
+  display: none;
+}

@@ -3,6 +3,8 @@ mod audio;
 #[cfg(target_os = "macos")]
 mod cinema;
 #[cfg(target_os = "macos")]
+mod now_playing;
+#[cfg(target_os = "macos")]
 mod paired;
 mod playback;
 #[cfg(target_os = "macos")]
@@ -39,6 +41,11 @@ async fn server(
         }
         if matches!(kind.as_str(), "disconnect" | "connect" | "select") {
             app.state::<audio::Engine>().stop();
+            #[cfg(target_os = "macos")]
+            let _ = app.run_on_main_thread(|| {
+                cinema::close();
+                now_playing::clear();
+            });
         }
         app.state::<remote::Remote>().run(&kind, req)
     })
@@ -53,11 +60,6 @@ async fn locations(app: tauri::AppHandle, req: Value) -> std::result::Result<Val
             .state::<Locations>()
             .request(&req)
             .map_err(|e| e.to_string())?;
-        if matches!(req["action"].as_str(), Some("leave" | "enter")) {
-            app.state::<audio::Engine>().stop();
-            #[cfg(target_os = "macos")]
-            let _ = app.run_on_main_thread(cinema::close);
-        }
         #[cfg(target_os = "macos")]
         if req["action"] == "leave" {
             app.state::<paired::Pairs>().close(req["session"].as_str());
@@ -89,11 +91,19 @@ async fn library(
         if location == "remote" && matches!(op.as_str(), "busy" | "expand" | "media_expand") {
             return all.primary.request(&op, args).map_err(|e| e.to_string());
         }
-        let rt = all.resolve(&location).map_err(|e| e.to_string())?;
+        let rt = all
+            .for_command(&location, &op, &args)
+            .map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
         let _gate = paired::SNAPSHOT.read().map_err(|_| "备份状态错误")?;
+        let progress = op == "media" && args["action"] == "progress";
         let value = rt.request(&op, args).map_err(|e| e.to_string())?;
-        all.resolve(&location).map_err(|e| e.to_string())?;
+        if progress {
+            all.playback(&location)
+        } else {
+            all.resolve(&location)
+        }
+        .map_err(|e| e.to_string())?;
         Ok(value)
     })
     .await
@@ -367,6 +377,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             audio::audio,
+            #[cfg(target_os = "macos")]
+            now_playing::now_playing,
             #[cfg(not(target_os = "macos"))]
             video::play_video,
             #[cfg(target_os = "macos")]
@@ -597,7 +609,8 @@ fn browser_fixture() -> Result<()> {
             }
             let rt = match scope.as_deref() {
                 Some("remote") | None => all.primary.clone(),
-                Some(ticket) => all.resolve(ticket)?,
+                Some(ticket) if op == "audio" => all.playback(ticket)?,
+                Some(ticket) => all.for_command(ticket, &op, &args)?,
             };
             if op == "server" {
                 bridge

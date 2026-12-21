@@ -494,13 +494,22 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 pub fn lock(app: &tauri::AppHandle, idle_only: bool) {
     if app.state::<Vault>().lock(idle_only) {
         app.state::<crate::audio::Engine>().stop();
-        let _ = app.run_on_main_thread(crate::cinema::close_private);
+        let _ = app.run_on_main_thread(|| {
+            crate::cinema::close();
+            crate::now_playing::clear();
+        });
         let _ = app.emit("private-locked", ());
     }
 }
 extern "C" fn system_lock() {
     if let Some(app) = APP.get() {
         crate::paired::lock(app);
+        app.state::<crate::audio::Engine>().stop();
+        let _ = app.run_on_main_thread(|| {
+            crate::cinema::close();
+            crate::now_playing::clear();
+        });
+        let _ = app.emit("playback-lock", ());
         lock(app, false)
     }
 }

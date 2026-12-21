@@ -1,3 +1,4 @@
+import { PlaybackPlace, playingAt, stopPlayback } from './Playback'
 import { desktop, remote, initialize, disconnect, selectSpace, picked, forgetFiles } from './connection'
 import { useUpdates, UpdatePrompt } from './Updates'
 import { ConnectionPanel } from './ConnectionPanel'
@@ -529,8 +530,10 @@ function Workspace({ visit, exit, initialURL }: { visit: Visit; exit: () => void
       return
     }
     try {
-      if (remote) await selectSpace('primary')
-      else await locations('leave', { session: visit.session })
+      if (visit.place.paired) await stopPlayback()
+      if (remote) {
+        if (!playingAt('remote')) await selectSpace('primary')
+      } else await locations('leave', { session: visit.session, keepPlaying: playingAt(visit.session) })
       clearCoverSession()
       forgetFiles()
       exit()
@@ -639,18 +642,20 @@ function Root() {
   return (
     <PrivateContext.Provider value={access}>
       {visit ? (
-        <PlaceContext.Provider value={visit.session}>
-          <Workspace
-            key={visit.session + ':' + privateSession.revision}
-            visit={visit}
-            initialURL={initialURL}
-            exit={() => {
-              enter(undefined)
-              url('')
-              fail('')
-            }}
-          />
-        </PlaceContext.Provider>
+        <PlaybackPlace.Provider value={visit.place.id}>
+          <PlaceContext.Provider value={visit.session}>
+            <Workspace
+              key={visit.session + ':' + privateSession.revision}
+              visit={visit}
+              initialURL={initialURL}
+              exit={() => {
+                enter(undefined)
+                url('')
+                fail('')
+              }}
+            />
+          </PlaceContext.Provider>
+        </PlaybackPlace.Provider>
       ) : connected ? (
         <CloudPicker
           auto={first.current}

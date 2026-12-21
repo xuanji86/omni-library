@@ -116,6 +116,9 @@ struct Session {
 struct State {
     entries: Vec<Place>,
     active: Option<Session>,
+    // Navigation revokes ordinary calls immediately. Only the player may still
+    // resolve this ticket for decoding and saving progress in the source root.
+    playback: Option<Session>,
 }
 pub struct Locations {
     pub primary: Arc<Runtime>,
@@ -161,6 +164,7 @@ impl Locations {
             state: Mutex::new(State {
                 entries,
                 active: None,
+                playback: None,
             }),
         };
         if !path.try_exists()? {
@@ -227,6 +231,24 @@ impl Locations {
         s.place.check()?;
         Ok(s.rt.clone())
     }
+    pub fn playback(&self, session: &str) -> Result<Arc<Runtime>> {
+        let state = self.state.lock().map_err(|_| EXPIRED)?;
+        let s = state
+            .active
+            .iter()
+            .chain(state.playback.iter())
+            .find(|s| s.id == session)
+            .ok_or(EXPIRED)?;
+        s.place.check()?;
+        Ok(s.rt.clone())
+    }
+    pub fn for_command(&self, session: &str, op: &str, args: &Value) -> Result<Arc<Runtime>> {
+        if op == "media" && args["action"] == "progress" && args.get("library").is_none() {
+            self.playback(session)
+        } else {
+            self.resolve(session)
+        }
+    }
     pub fn revoke_pair(&self) -> Option<String> {
         let mut s = self.state.lock().ok()?;
         let active = s.active.as_ref()?;
@@ -248,6 +270,12 @@ impl Locations {
         if action == "list" {
             return Ok(Value::Array(s.entries.iter().map(Place::view).collect()));
         }
+        if action == "releasePlayback" {
+            if s.playback.as_ref().is_some_and(|p| req["session"] == p.id) {
+                s.playback = None
+            }
+            return Ok(Value::Null);
+        }
         if action == "leave" {
             let active = s
                 .active
@@ -259,7 +287,17 @@ impl Locations {
                     && (!active.rt.busy.load(Ordering::SeqCst) || active.place.check().is_err()),
                 "请等待下载或当前操作完成后再切换",
             )?;
-            s.active = None;
+            if req["keepPlaying"] == true {
+                require(
+                    s.entries
+                        .iter()
+                        .any(|p| p.id == active.place.id && !p.removed),
+                    EXPIRED,
+                )?;
+                s.playback = s.active.take();
+            } else {
+                s.active = None;
+            }
             return Ok(Value::Null);
         }
         if matches!(action, "detach" | "reattach" | "capacity" | "relocate") {
@@ -267,6 +305,12 @@ impl Locations {
                 s.active.is_none() && !self.primary.transferring(),
                 "请先退出媒体库并完成下载",
             )?;
+            if matches!(action, "detach" | "relocate") {
+                require(
+                    s.playback.as_ref().is_none_or(|p| p.place.id != req["id"]),
+                    "请先停止此库的播放",
+                )?;
+            }
             let mut next = s.entries.clone();
             let index = next.iter().position(|p| p.id == req["id"]).ok_or(EXPIRED)?;
             let p = &next[index];
@@ -467,6 +511,28 @@ mod tests {
             Runtime::new(p.join("existing"), p.join("legacy"))?,
             p.join("stable"),
         )
+    }
+    #[test]
+    fn playback_scope_survives_navigation_only() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let loc = registry(tmp.path())?;
+        let first = loc.request(&json!({"action":"enter","id":"primary"}))?;
+        let ticket = first["session"].as_str().unwrap();
+        loc.request(&json!({"action":"leave","session":ticket,"keepPlaying":true}))?;
+        let other = loc.request(&json!({"action":"create","name":"other"}))?;
+        loc.request(&json!({"action":"enter","id":other["id"]}))?;
+        assert!(loc.resolve(ticket).is_err());
+        assert!(loc
+            .for_command(ticket, "media", &json!({"action":"manage"}))
+            .is_err());
+        assert_eq!(
+            loc.for_command(ticket, "media", &json!({"action":"progress"}))?
+                .home,
+            loc.primary.home
+        );
+        loc.request(&json!({"action":"releasePlayback","session":ticket}))?;
+        assert!(loc.playback(ticket).is_err());
+        Ok(())
     }
     #[test]
     fn management_relocation() -> Result<()> {

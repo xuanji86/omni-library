@@ -55,9 +55,25 @@ export function desktopDriver() {
       throw Error('Unexpected command ' + cmd)
     })
     await p.addInitScript(() => {
+      const callbacks = new Map()
+      const handlers = new Map()
+      window.lockPlayback = () => handlers.get('playback-lock')({ payload: null })
+      window.mediaCommand = (action, value = 0, ticket = window.nowPlaying.ticket) =>
+        handlers.get('media-command')({ payload: { action, value, ticket } })
       window.__TAURI_INTERNALS__ = {
-        invoke: window.invokeOmni,
-        transformCallback: () => 42,
+        invoke: async (cmd, payload) => {
+          if (cmd === 'now_playing') {
+            window.nowPlaying = payload.info
+            return
+          }
+          if (cmd === 'plugin:event|listen') handlers.set(payload.event, callbacks.get(payload.handler))
+          return window.invokeOmni(cmd, payload)
+        },
+        transformCallback: (fn) => {
+          const id = callbacks.size + 1
+          callbacks.set(id, fn)
+          return id
+        },
         unregisterCallback: () => {},
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       }

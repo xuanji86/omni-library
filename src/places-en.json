@@ -1,4 +1,7 @@
 {
+  "停止播放": "Stop playback",
+  "展开播放器": "Expand player",
+  "返回上一级": "Back to parent",
   "选择媒体库": "Choose a library",
   "本机媒体库": "Local library",
   "新建本机媒体库": "New local library",

@@ -118,7 +118,7 @@ pub fn audio(
         }
         all.primary.clone()
     } else {
-        all.resolve(&location).map_err(|e| e.to_string())?
+        all.playback(&location).map_err(|e| e.to_string())?
     };
     #[cfg(target_os = "macos")]
     if matches!(req, Action::Start { private: true, .. })

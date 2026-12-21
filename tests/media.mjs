@@ -222,7 +222,31 @@ try {
         await p.waitForFunction(() => Number(document.querySelector('.native-audio input')?.value) > 0.1)
         assert.equal(await p.locator('audio').count(), 0)
       }
+      await dispatch('locations', { req: { action: 'create', name: '独立播放测试' } })
       await openBook('合成音')
+      if (process.platform === 'darwin') {
+        await p.waitForFunction(() => window.nowPlaying?.title === '音轨1' && window.nowPlaying.next)
+        await p.evaluate(() => {
+          window.oldTicket = window.nowPlaying.ticket
+          window.mediaCommand('next')
+        })
+        await p.waitForFunction(() => window.nowPlaying?.title === '音轨2')
+        await p.evaluate(() => window.mediaCommand('previous'))
+        await p.waitForFunction(() => window.nowPlaying?.title === '音轨1')
+        await p.evaluate(() => window.mediaCommand('pause'))
+        await p.waitForFunction(() => window.nowPlaying?.rate === 0)
+        await p.evaluate(() => window.mediaCommand('seek', 3))
+        await p.waitForFunction(() => Math.abs(window.nowPlaying?.position - 3) < 0.2)
+        await p.evaluate(() => {
+          window.mediaCommand('next', 0, window.oldTicket)
+          window.mediaCommand('play')
+        })
+        await p.waitForFunction(() => window.nowPlaying?.position > 3.1 && window.nowPlaying.rate === 1)
+        assert.equal(await p.evaluate(() => window.nowPlaying.title), '音轨1')
+        console.log(
+          'PASS simulated macOS events with real decoder: next, previous, pause, seek, play and stale event',
+        )
+      }
       await click('暂停')
       const slider = p.getByLabel('播放进度')
       const bar = await slider.boundingBox()
@@ -276,6 +300,30 @@ try {
       assert.match(await p.locator('.ab-player h3').innerText(), /音轨1/)
       console.log('PASS held scrub across real audio EOF, stayed on chapter one')
       await skip(0.92)
+      await click('返回资源类型')
+      await click('切换媒体库')
+      await click('独立播放测试')
+      await click('电子书')
+      await btn('返回上一级').waitFor()
+      await p.locator('.playback-dock .ab-player h3').filter({ hasText: '音轨2' }).waitFor()
+      await p.waitForFunction(
+        () => document.querySelector('.playback-dock .native-audio input')?.valueAsNumber > 0.3,
+      )
+      await p.screenshot({ path: path.join(out, 'background-audio.png') })
+      await click('返回上一级')
+      await click('切换媒体库')
+      await click('本机媒体库')
+      await click('有声书')
+      await click('合成音')
+      await p.locator('.mh-detail .native-audio').waitFor()
+      assert.equal(await p.locator('.native-audio').count(), 1)
+      assert.equal(
+        (await dispatch('libraries', { action: 'browse' })).items[0].resume,
+        (await dispatch('libraries', { action: 'browse' })).items[0].assets[1].id,
+      )
+      console.log(
+        'PASS native chapter advance and source bookmark across home, other library, ebook and return',
+      )
       await p.locator('.ab-player h3').filter({ hasText: '音轨2' }).waitFor()
       await p.waitForFunction(() => Number(document.querySelector('.native-audio input')?.value) > 0.3)
       await click('暂停')
@@ -325,7 +373,23 @@ try {
       await p.waitForFunction(
         () => document.querySelector('.native-audio input:enabled')?.valueAsNumber > 0.1,
       )
+      await click('返回资源类型')
+      await click('电影')
+      await p.waitForFunction(
+        () => document.querySelector('.playback-dock .native-audio input')?.valueAsNumber > 0.7,
+      )
       await click('暂停')
+      if (process.platform === 'darwin') {
+        await p.waitForFunction(() => window.nowPlaying?.title === '试音曲' && window.nowPlaying.rate === 0)
+        await p.evaluate(() => window.lockPlayback())
+        await p.waitForFunction(() => window.nowPlaying === null && !document.querySelector('.playback-dock'))
+        console.log(
+          'PASS music across categories, simulated lock stopped session and cleared system metadata',
+        )
+      } else await click('停止播放')
+      await click('返回资源类型')
+      await click('音乐')
+      await click('试音曲')
       await click('批量管理')
       await click('文件维护')
       await click('检查失效引用')
@@ -408,6 +472,15 @@ try {
       [tracks[n - 1].id, seconds],
     )
   await playing(1)
+  await click('返回资源类型')
+  await p.locator('.playback-dock audio').waitFor()
+  await playing(1, 0.4)
+  await click('全部媒体')
+  await p.locator('.mh .ob-sidebar button').filter({ hasText: '有声演示' }).click()
+  await click('听见群岛')
+  await playing(1, 0.5)
+  assert.equal(await p.locator('audio').count(), 1)
+  console.log('PASS web audio stays playing across navigation')
   const end = () =>
     p.locator('.ab-player audio').evaluate((a) => {
       a.currentTime = a.duration - 0.2

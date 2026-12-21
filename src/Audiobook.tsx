@@ -1,3 +1,4 @@
+import { useTransport } from './Playback'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useNativeAudio } from './NativeAudio'
 import { CirclePlay, SkipBack, SkipForward, Volume2 } from 'lucide-react'
@@ -6,7 +7,7 @@ import { desktop, stream } from './connection'
 import type { Asset, Item } from './Hub'
 
 // Persist in event order even across a quick close and reopen of the inspector.
-let writes = Promise.resolve()
+
 let grants = Promise.resolve()
 const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 type Props = {
@@ -20,15 +21,23 @@ type Props = {
 
 export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const api = useApi()
-  const native = useNativeAudio(t)
+  const transport = useTransport()
+  const latest = useRef({ select, change, notify })
+  latest.current = { select, change, notify }
+  const [playing, now] = useState<Asset>()
   const player = useRef<HTMLAudioElement>(null)
   const running = useRef<Asset | undefined>(undefined)
   const generation = useRef(0)
   const lastPosition = useRef(-1)
   const [active, activate] = useState(false)
   const [error, fail] = useState('')
+  if (playing) file = playing
   const chapters = book.assets.filter((a, i, files) => i === 0 || a.chapter !== files[i - 1].chapter)
   const index = chapters.findIndex((c) => c.chapter === file.chapter)
+  const native = useNativeAudio(t, false, {
+    previous: index > 0 ? () => start(chapters[index - 1]) : undefined,
+    next: index + 1 < chapters.length ? () => start(chapters[index + 1]) : undefined,
+  })
   const versions = book.assets.filter((a) => a.chapter === file.chapter)
   const list = useRef<HTMLDivElement>(null)
   const [filter, search] = useState('')
@@ -50,9 +59,9 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     const position = Math.max(0, Math.floor(second))
     if (lastPosition.current === position && !next && !finished) return
     lastPosition.current = position
-    change(a.id, position, next, finished)
-    writes = writes
-      .then(async () => {
+    latest.current.change(a.id, position, next, finished)
+    void transport
+      .save(async () => {
         await api('media', { action: 'progress', shelf: book.library, id: a.id, position, next, finished })
       })
       .catch((e) => notify(String(e)))
@@ -85,13 +94,16 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     running.current = undefined
     el?.pause()
     lastPosition.current = -1
-    select(a.id)
+    now(a)
+    latest.current.select(a.id)
+    if (!desktop) transport.start()
     activate(true)
     fail('')
     function failed() {
       if (ticket !== generation.current) return
       running.current = undefined
       fail(t('章节无法播放，请检查文件位置或音频格式。'))
+      transport.end()
       activate(false)
     }
     function ended() {
@@ -101,7 +113,11 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
       const following = chapters[i + 1]
       save(a, 0, following?.id, !following)
       if (following) start(following, 0, true)
-      else activate(false)
+      else {
+        transport.end()
+        now(undefined)
+        activate(false)
+      }
     }
     function load(url: string) {
       if (ticket !== generation.current) return
@@ -133,6 +149,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
         .catch((e) => {
           if (ticket === generation.current) {
             fail(String(e))
+            transport.end()
             activate(false)
           }
         })
@@ -176,6 +193,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
               style={{ display: active ? 'block' : 'none' }}
               controls
               preload="metadata"
+              onPlay={() => transport.start()}
               onPause={snapshot}
               onSeeked={snapshot}
               onTimeUpdate={(e) => {

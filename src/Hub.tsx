@@ -1,3 +1,4 @@
+import { PlaybackSlot, useTransport } from './Playback'
 import { MediaManager, type Manager } from './MediaManager'
 import { CloudFile } from './Pairing'
 import { hasActor, filmFacets, FilmFilters, FilterChips, type Filters as FilmSelection } from './FilmFilters'
@@ -339,13 +340,13 @@ function Player({
   const playhead = useRef<HTMLMediaElement | null>(null)
   const [error, fail] = useState(false)
   const last = useRef(file.position)
-  const queue = useRef(Promise.resolve())
+  const transport = useTransport()
   function record(second: number) {
     const position = Math.max(0, Math.floor(second))
     if (!Number.isFinite(position) || position === last.current) return
     last.current = position
-    queue.current = queue.current
-      .then(async () => {
+    void transport
+      .save(async () => {
         await api('media', { action: 'progress', id: file.id, shelf: lib, position })
         progress(position)
       })
@@ -369,8 +370,13 @@ function Player({
           () => record(0),
           () => fail(true),
         )
-      else setURL(await stream(file.id))
+      else {
+        transport.start()
+        const src = await stream(file.id)
+        if (transport.attached || transport.dock.isConnected) setURL(src)
+      }
     } catch (e) {
+      transport.end()
       notify(String(e))
     }
   }
@@ -401,9 +407,17 @@ function Player({
               if (Math.abs(e.currentTarget.currentTime - last.current) >= 5)
                 record(e.currentTarget.currentTime)
             }}
+            onSeeked={(e) => record(e.currentTarget.currentTime)}
             onPause={(e) => record(e.currentTarget.currentTime)}
-            onEnded={() => record(0)}
-            onError={() => fail(true)}
+            onEnded={() => {
+              record(0)
+              transport.end()
+            }}
+            onPlay={() => transport.start()}
+            onError={() => {
+              transport.end()
+              fail(true)
+            }}
           />
         ))}
       {error && <p role="alert">{t('当前解码器不支持此文件，或文件已移动。请用系统应用打开。')}</p>}
@@ -1626,7 +1640,16 @@ export function Hub({
                   />
                 )}
                 {spoken && !manager && (
-                  <Audiobook book={work} file={file} t={t} select={version} notify={warn} change={bookmark} />
+                  <PlaybackSlot id={work.id} title={work.title} artist={work.creator} secret={lib.hidden}>
+                    <Audiobook
+                      book={work}
+                      file={file}
+                      t={t}
+                      select={version}
+                      notify={warn}
+                      change={bookmark}
+                    />
+                  </PlaybackSlot>
                 )}
                 <section className="group">
                   {spoken ? (
@@ -1658,29 +1681,37 @@ export function Hub({
                         !file.cloudOnly &&
                         lib.kind !== 'comic' &&
                         (!desktop || audio(lib.kind)) && (
-                          <Player
-                            key={file.id}
-                            file={file}
-                            kind={lib.kind}
-                            lib={lib.id}
-                            t={t}
-                            notify={warn}
-                            progress={(position) =>
-                              set((prev) => ({
-                                ...prev,
-                                items: prev.items.map((w) =>
-                                  idOf(w) !== idOf(work)
-                                    ? w
-                                    : {
-                                        ...w,
-                                        assets: w.assets.map((a) =>
-                                          a.id === file.id ? { ...a, position } : a,
-                                        ),
-                                      },
-                                ),
-                              }))
-                            }
-                          />
+                          <PlaybackSlot
+                            id={file.id}
+                            work={work.id}
+                            title={work.title}
+                            artist={work.creator}
+                            secret={lib.hidden}
+                          >
+                            <Player
+                              key={file.id}
+                              file={file}
+                              kind={lib.kind}
+                              lib={lib.id}
+                              t={t}
+                              notify={warn}
+                              progress={(position) =>
+                                set((prev) => ({
+                                  ...prev,
+                                  items: prev.items.map((w) =>
+                                    idOf(w) !== idOf(work)
+                                      ? w
+                                      : {
+                                          ...w,
+                                          assets: w.assets.map((a) =>
+                                            a.id === file.id ? { ...a, position } : a,
+                                          ),
+                                        },
+                                  ),
+                                }))
+                              }
+                            />
+                          </PlaybackSlot>
                         )}
                     </>
                   )}
@@ -1689,47 +1720,49 @@ export function Hub({
                   ) : (
                     <div className="line wrap">
                       {macPlayer && !remote && (lib.kind === 'movie' || lib.kind === 'episode') ? (
-                        <VideoButton
-                          key={file.id}
-                          t={t}
-                          autoStart={autoVideo === file.id}
-                          system={() =>
-                            void mediaFile(location, file.id, work.title + '.' + file.ext).catch((e) =>
-                              warn(String(e)),
-                            )
-                          }
-                          source={{
-                            id: file.id,
-                            title: work.title,
-                            position: file.position,
-                            save: (position) => {
-                              bookmark(file.id, position)
-                              void api('media', {
-                                action: 'progress',
-                                shelf: work.library,
-                                id: file.id,
-                                position,
-                              }).catch((e) => warn(String(e)))
-                            },
-                            next: (() => {
-                              const next = items[items.indexOf(work) + 1]
-                              if (
-                                lib.kind === 'episode' &&
-                                next &&
-                                next.library === work.library &&
-                                work.collection &&
-                                next.collection === work.collection &&
-                                next.assets[0] &&
-                                !next.assets[0].cloudOnly
-                              ) {
-                                return () => {
-                                  choose(next)
-                                  auto(next.assets[0].id)
+                        <PlaybackSlot id={file.id} work={work.id} title={work.title} secret={lib.hidden}>
+                          <VideoButton
+                            key={file.id}
+                            t={t}
+                            autoStart={autoVideo === file.id}
+                            system={() =>
+                              void mediaFile(location, file.id, work.title + '.' + file.ext).catch((e) =>
+                                warn(String(e)),
+                              )
+                            }
+                            source={{
+                              id: file.id,
+                              title: work.title,
+                              position: file.position,
+                              save: (position) => {
+                                bookmark(file.id, position)
+                                void api('media', {
+                                  action: 'progress',
+                                  shelf: work.library,
+                                  id: file.id,
+                                  position,
+                                }).catch((e) => warn(String(e)))
+                              },
+                              next: (() => {
+                                const next = items[items.indexOf(work) + 1]
+                                if (
+                                  lib.kind === 'episode' &&
+                                  next &&
+                                  next.library === work.library &&
+                                  work.collection &&
+                                  next.collection === work.collection &&
+                                  next.assets[0] &&
+                                  !next.assets[0].cloudOnly
+                                ) {
+                                  return () => {
+                                    choose(next)
+                                    auto(next.assets[0].id)
+                                  }
                                 }
-                              }
-                            })(),
-                          }}
-                        />
+                              })(),
+                            }}
+                          />
+                        </PlaybackSlot>
                       ) : (
                         <button
                           onClick={() =>
