@@ -1,3 +1,4 @@
+import { ToolbarSearch } from './ToolbarSearch'
 import { PlaybackSlot, useTransport } from './Playback'
 import { MediaManager, type Manager } from './MediaManager'
 import { CloudFile } from './Pairing'
@@ -36,7 +37,6 @@ import {
   RefreshCw,
   Rss,
   ScanSearch,
-  Search,
   Settings2,
   Star,
   Tv,
@@ -364,8 +364,10 @@ function Player({
   async function start() {
     try {
       fail(false)
-      if (ios) {transport.start();setURL(mediaURL(location, file))}
-      else if (desktop)
+      if (ios) {
+        transport.start()
+        setURL(mediaURL(location, file))
+      } else if (desktop)
         native.start(
           file,
           file.position,
@@ -1126,28 +1128,22 @@ export function Hub({
             <RefreshCw />
           </button>
         </div>
-        <label className="mh-search">
-          <Search />
-          <input
-            type="search"
-            aria-label={t('跨库搜索')}
-            autoComplete="off"
-            placeholder={
-              category ? t('搜索') + ' ' + title : t(inPrivate ? '搜索加密存储区' : '搜索全部媒体')
+        <ToolbarSearch
+          className="mh-search"
+          label={t('跨库搜索')}
+          placeholder={category ? t('搜索') + ' ' + title : t(inPrivate ? '搜索加密存储区' : '搜索全部媒体')}
+          value={query}
+          change={(text) => {
+            if (text && !query && !inPrivate && !filmPage) {
+              filter('')
+              byKind(category)
+              starred(false)
             }
-            value={query}
-            onChange={(e) => {
-              if (e.target.value && !query && !inPrivate && !filmPage) {
-                filter('')
-                byKind(category)
-                starred(false)
-              }
-              view.scroll = 0
-              search(e.target.value)
-              select('')
-            }}
-          />
-        </label>
+            view.scroll = 0
+            search(text)
+            select('')
+          }}
+        />
       </header>
       {prompt && <Password t={t} close={() => authorize(undefined)} onUnlock={prompt.then} />}
       {extensions && (

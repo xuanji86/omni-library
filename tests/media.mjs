@@ -224,6 +224,18 @@ try {
       }
       await dispatch('locations', { req: { action: 'create', name: '独立播放测试' } })
       await openBook('合成音')
+      const aligned = async () => {
+        const centers = await p.locator('.ab-player .line').evaluate((row) =>
+          Array.from(row.querySelectorAll('button,.native-audio>input'), (e) => {
+            const b = e.getBoundingClientRect()
+            return b.y + b.height / 2
+          }),
+        )
+        assert.equal(centers.length, 4)
+        assert(Math.max(...centers) - Math.min(...centers) < 1, JSON.stringify(centers))
+        console.log('PASS audio control centers', centers)
+      }
+      await aligned()
       if (process.platform === 'darwin') {
         await p.waitForFunction(() => window.nowPlaying?.title === '音轨1' && window.nowPlaying.next)
         await p.evaluate(() => {
@@ -309,6 +321,7 @@ try {
       await p.waitForFunction(
         () => document.querySelector('.playback-dock .native-audio input')?.valueAsNumber > 0.3,
       )
+      await aligned()
       await p.screenshot({ path: path.join(out, 'background-audio.png') })
       await click('返回上一级')
       await click('切换媒体库')

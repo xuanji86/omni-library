@@ -137,10 +137,18 @@ html.ios.reduced .modal {
 /* Library toolbars: 44pt capsules, then a compact bar on iPhone where the
    secondary actions move into the More menu. */
 html.ios .omni-browser {
-  grid-template-rows: 60px minmax(0, 1fr);
+  --ios-toolbar: 60px;
+  grid-template-rows: var(--ios-toolbar) minmax(0, 1fr);
+  position: relative;
 }
 html.ios
-  :is(.ob-capsule, .ob-toolbar .ob-leading button, .ob-search, .mh-search, .ob-toolbar > .ob-anchor > .ob-menu-trigger) {
+  :is(
+    .ob-capsule,
+    .ob-toolbar .ob-leading button,
+    .ob-search,
+    .mh-search,
+    .ob-toolbar > .ob-anchor > .ob-menu-trigger
+  ) {
   height: 44px;
 }
 html.ios :is(.ob-capsule > button, .ob-capsule > .ob-anchor > button) {
@@ -164,13 +172,13 @@ html.ios .ob-compact {
 }
 @media (max-width: 670px) {
   html.ios .omni-browser {
-    grid-template-rows: 112px minmax(0, 1fr);
+    --ios-toolbar: 113px;
   }
   html.ios :is(.ob-sidebar, .omni-browser > .ob-backdrop, .omni-browser > article) {
-    top: 112px;
+    top: var(--ios-toolbar);
   }
   html.ios .ob-toolbar {
-    padding: 8px 12px;
+    padding: 6px 16px 10px;
     gap: 8px 6px;
     align-content: start;
   }
@@ -180,6 +188,7 @@ html.ios .ob-compact {
     min-width: 0;
     margin: 0;
     text-align: center;
+    max-width: none;
     font-size: 17px;
     font-weight: 600;
     overflow: hidden;
@@ -200,8 +209,10 @@ html.ios .ob-compact {
     margin-left: auto;
   }
   html.ios .ob-toolbar :is(.ob-search, .mh-search) {
-    min-width: 100%;
-    height: 40px;
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
   }
   html.ios .ob-toolbar .ob-capsule button:not(.ob-menu button) {
     width: 44px;
@@ -233,5 +244,382 @@ html.ios .playback-dock {
   right: calc(8px + env(safe-area-inset-right));
   width: min(410px, calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)));
 }
-html.ios .playback-dock .ab-player .line {flex-wrap:nowrap}
-html.ios .playback-dock audio { min-width:0 }
+html.ios .playback-dock .ab-player .line {
+  flex-wrap: nowrap;
+}
+html.ios .playback-dock audio {
+  min-width: 0;
+}
+
+/* A full-height desktop leading slot used to force the second row outside the header. */
+html.ios .ob-toolbar .ob-leading {
+  height: 44px;
+  min-width: 0;
+  padding-inline: 0;
+}
+html.ios .ob-toolbar > button {
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: var(--ob-button);
+}
+html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 0 0 11px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  box-shadow: none;
+  outline: 0;
+  color: var(--sub);
+}
+html.ios .ob-toolbar :is(.ob-search, .mh-search):focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+html.ios .ob-toolbar :is(.ob-search, .mh-search) > svg {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+html.ios .ob-toolbar :is(.ob-search, .mh-search) input[type='search'] {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  font-size: 17px;
+  line-height: normal;
+  background: none;
+  color: var(--ink);
+  padding: 0 6px 0 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+html.ios input[type='search']::-webkit-search-decoration,
+html.ios :is(.ob-search, .mh-search) input::-webkit-search-cancel-button {
+  display: none;
+}
+html.ios .ob-toolbar button.touch-clear {
+  background: transparent;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--sub);
+}
+html.ios .ob-toolbar button.touch-clear svg.lucide {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  padding: 3px;
+  background: var(--sub);
+  color: var(--panel);
+  stroke-width: 3;
+}
+html.ios .ob-bar {
+  font-size: 13px;
+  height: 46px;
+}
+html.ios .ob-bar[data-empty='true'] {
+  height: 32px;
+  border: 0;
+}
+html.ios .ob-bar > button {
+  font-size: 14px;
+  color: var(--accent);
+}
+html.ios .ob-chips button {
+  min-height: 32px;
+  font-size: 13px;
+}
+html.ios .ob-section {
+  align-items: baseline;
+}
+html.ios .place-body {
+  width: min(calc(100% - 56px), 1020px);
+  margin: 32px auto;
+}
+html.ios .place-heading {
+  align-items: center;
+  margin-bottom: 22px;
+}
+html.ios .place-bar {
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+html.ios .place-bar button {
+  border-radius: 22px;
+  padding: 0 12px;
+}
+html.ios .place-more {
+  width: 44px;
+  height: 44px;
+  top: 10px;
+  right: 10px;
+}
+html.ios .location-card {
+  min-height: 158px;
+  padding: 18px;
+}
+html.ios .location-card strong {
+  margin-top: 10px;
+}
+html.ios .nearby {
+  margin-top: 28px;
+}
+html.ios .type-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(216px, 100%), 1fr));
+  gap: 12px;
+}
+html.ios .type-card {
+  min-height: 94px;
+  padding: 16px;
+  gap: 12px;
+}
+html.ios .place-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+html.ios .place-art svg.lucide[width] {
+  width: 23px;
+  height: 23px;
+}
+html.ios .place-heading p {
+  line-height: 1.45;
+  font-size: 14px;
+}
+@media (min-width: 671px) {
+  html.ios .ob-toolbar {
+    flex-wrap: nowrap;
+    padding-inline: 12px;
+    gap: 7px;
+  }
+  html.ios .ob-toolbar .ob-leading {
+    width: 44px;
+  }
+  html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+    flex: 1;
+    min-width: 155px;
+    max-width: 330px;
+    width: auto;
+    height: 44px;
+  }
+  html.ios .ob-toolbar .ob-drag {
+    flex: 1 2 0;
+    min-width: 0;
+  }
+  html.ios .mh .ob-toolbar {
+    flex-wrap: nowrap;
+  }
+  html.ios .ob-toolbar > strong {
+    max-width: 20vw;
+  }
+}
+@media (max-width: 980px) {
+  html.ios .omni-browser > article {
+    top: var(--ios-toolbar);
+  }
+}
+@media (max-width: 850px) {
+  html.ios .omni-browser .ob-sidebar,
+  html.ios .omni-browser > .ob-backdrop {
+    top: var(--ios-toolbar);
+    position: absolute;
+  }
+}
+@media (max-width: 670px) {
+  html.ios .place-body {
+    width: calc(100% - 32px);
+    margin: 20px auto;
+  }
+  html.ios .place-heading {
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  html.ios .place-heading h1 {
+    font-size: 29px;
+    letter-spacing: -0.025em;
+  }
+  html.ios .place-heading button {
+    font-size: 14px;
+    border-radius: 22px;
+    padding: 0 12px;
+  }
+  html.ios .place-heading button svg:last-child {
+    display: none;
+  }
+  html.ios .place-current {
+    flex: 1;
+    min-width: 0;
+    display: block;
+  }
+  html.ios .place-bar {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  html.ios .place-bar .grow {
+    flex: 0;
+  }
+  html.ios .place-bar .place-brand + .grow {
+    flex: 1;
+  }
+  html.ios .location-grid,
+  html.ios .type-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    border-radius: 18px;
+    background: var(--panel);
+    overflow: hidden;
+  }
+  html.ios .location-card,
+  html.ios .type-card {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 26px;
+    align-items: center;
+    align-content: center;
+    column-gap: 12px;
+    row-gap: 3px;
+    min-height: 78px;
+    padding: 13px 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    position: relative;
+  }
+  html.ios .place-art {
+    width: 42px;
+    height: 42px;
+    grid-area: 1/1/3/2;
+  }
+  html.ios .location-card strong,
+  html.ios .type-card strong {
+    grid-area: 1/2;
+    margin: 0;
+    font-size: 17px;
+    text-align: left;
+  }
+  html.ios .location-card small,
+  html.ios .type-card small {
+    grid-area: 2/2;
+    margin: 0;
+    font-size: 13px;
+    text-align: left;
+  }
+  html.ios .place-more,
+  html.ios .place-arrow {
+    top: 50%;
+    transform: translateY(-50%);
+    right: 6px;
+  }
+  html.ios .place-arrow {
+    right: 17px;
+  }
+  html.ios .type-card {
+    min-height: 66px;
+    grid-template-columns: 38px minmax(0, 1fr) auto 16px;
+    padding-block: 10px;
+  }
+  html.ios .type-card .place-art {
+    width: 36px;
+    height: 36px;
+    grid-area: 1/1;
+  }
+  html.ios .type-card .place-art svg.lucide[width] {
+    width: 21px;
+    height: 21px;
+  }
+  html.ios .type-card > span:nth-child(2) {
+    display: contents;
+  }
+  html.ios .type-card small {
+    grid-area: 1/3;
+    white-space: nowrap;
+    font-size: 15px;
+  }
+  html.ios .type-card .type-next {
+    display: block;
+    grid-area: 1/4;
+    width: 16px;
+    height: 16px;
+  }
+  html.ios .location-grid > :not(:last-child),
+  html.ios .type-grid > :not(:last-child) {
+    border-bottom: 1px solid var(--rule);
+  }
+  html.ios .ob-scroll,
+  html.ios .ob-bar {
+    padding-inline: 16px;
+  }
+  html.ios .ob-scroll {
+    padding-top: 6px;
+    padding-bottom: calc(22px + env(safe-area-inset-bottom));
+  }
+  html.ios .mh-actions {
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 6px 14px;
+  }
+  html.ios .mh-actions > * {
+    flex-shrink: 0;
+  }
+  html.ios .mh-actions b {
+    max-width: 32%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  html.ios .mh-actions button {
+    font-size: 14px;
+    padding-inline: 11px;
+    border-radius: 22px;
+  }
+}
+@media (min-width: 671px) and (max-width: 1100px) {
+  html.ios .ob-toolbar :is(.ob-conn, .ob-sort, .ob-tools, .ob-loc) {
+    display: none;
+  }
+  html.ios .ob-toolbar .ob-compact {
+    display: flex;
+  }
+  html.ios .ob-toolbar > strong {
+    display: block;
+    flex: 1;
+    margin: 0 4px;
+    font-size: 17px;
+    max-width: none;
+  }
+  html.ios .ob-toolbar .ob-drag {
+    display: none;
+  }
+  html.ios .ob-toolbar :is(.ob-search, .mh-search) {
+    flex: 0 1 clamp(195px, 28vw, 306px);
+    min-width: 165px;
+  }
+  html.ios .ob-menu {
+    max-height: 72dvh;
+    overflow: auto;
+  }
+}
+@media (min-width: 671px) and (max-width: 779px) {
+  html.ios .ob-toolbar .ob-views {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  html.ios .ob-toolbar {
+    padding-inline: 10px;
+    column-gap: 4px;
+  }
+  html.ios .mh .ob-toolbar > strong {
+    font-size: 15px;
+  }
+}

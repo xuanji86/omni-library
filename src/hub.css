@@ -841,3 +841,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Chapter buttons share the transport row, not the two-row player's midpoint. */
+.ab-player .line:has(> .native-audio) {
+  align-items: flex-start;
+}
+.ab-player .line:has(> .native-audio) button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+}
+.ab-player .native-audio {
+  grid-template-rows: 32px auto;
+}

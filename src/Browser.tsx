@@ -1,3 +1,4 @@
+import { ToolbarSearch } from './ToolbarSearch'
 import { Ellipsis, LockKeyhole } from 'lucide-react'
 import { Server as ServerIcon, RefreshCw as RefreshIcon } from 'lucide-react'
 import { ios, remote } from './connection'
@@ -28,7 +29,6 @@ import {
   List,
   PanelLeft,
   RotateCcw,
-  Search,
   Settings,
   Star,
   Trash2,
@@ -72,7 +72,7 @@ type Props = {
   saveView: (patch: { layout: string } | { seriesOrder: string[] }) => void
   homeTick: number
 }
-const onMac = navigator.platform.includes('Mac')
+const onMac = !ios && navigator.platform.includes('Mac')
 const key = onMac ? '⌘' : 'Ctrl+'
 const shelves = [
   ['', LibraryBig],
@@ -642,7 +642,7 @@ export function Browser(p: Props) {
     }
   })
   const filters: [string, Partial<Filters>][] = []
-  if (f.q) filters.push([f.q, { q: '' }])
+  if (f.q && !ios) filters.push([f.q, { q: '' }])
   if (f.shelf) filters.push([t(shelfNames[f.shelf]), { shelf: '' }])
   if (f.series) filters.push([f.series, { series: '' }])
   if (f.lang) filters.push([t(languages[f.lang] || f.lang), { lang: '' }])
@@ -734,14 +734,16 @@ export function Browser(p: Props) {
             <PanelLeft />
           </button>
         </div>
-        {!ios && <button
-          className="book-up"
-          aria-label={t('返回上一级')}
-          title={t('返回上一级')}
-          onClick={() => display('hub')}
-        >
-          <ArrowLeft />
-        </button>}
+        {!ios && (
+          <button
+            className="book-up"
+            aria-label={t('返回上一级')}
+            title={t('返回上一级')}
+            onClick={() => display('hub')}
+          >
+            <ArrowLeft />
+          </button>
+        )}
         <div className="ob-capsule">
           <button
             title={t('返回')}
@@ -928,6 +930,14 @@ export function Browser(p: Props) {
                     <span />
                     {t('管理下载源…')}
                   </button>
+                  <button onClick={() => display('zlibrary')}>
+                    <span />
+                    {t('Z-Library 设置…')}
+                  </button>
+                  <button onClick={() => display('database')}>
+                    <span />
+                    {t('数据库管理…')}
+                  </button>
                   <button onClick={() => display('settings')}>
                     <span />
                     {t('书库设置')}
@@ -937,17 +947,13 @@ export function Browser(p: Props) {
             </div>
           </div>
         )}
-        <label className="ob-search">
-          <Search />
-          <input
-            type="search"
-            ref={search}
-            value={f.q}
-            aria-label={t('书名、作者或系列')}
-            placeholder={t('书名、作者或系列')}
-            onChange={(e) => apply({ ...f, q: e.target.value }, true)}
-          />
-        </label>
+        <ToolbarSearch
+          className="ob-search"
+          inputRef={search}
+          label={t('书名、作者或系列')}
+          value={f.q}
+          change={(q) => apply({ ...f, q }, true)}
+        />
       </header>
       {side && (
         <>
@@ -1119,7 +1125,7 @@ export function Browser(p: Props) {
         </>
       )}
       <main className="ob-main">
-        <div className="ob-bar">
+        <div className="ob-bar" data-empty={!filters.length && !(f.q && result.matches > result.rows.length)}>
           <div className="ob-chips">
             {f.q && result.matches > result.rows.length && (
               <button className="primary" onClick={() => apply({ ...all, q: f.q })}>
@@ -1133,7 +1139,9 @@ export function Browser(p: Props) {
               </button>
             ))}
           </div>
-          {(!!filters.length || !!f.q) && <button onClick={() => apply(all)}>{t('清除全部')}</button>}
+          {(!!filters.length || (!ios && !!f.q)) && (
+            <button onClick={() => apply(all)}>{t('清除全部')}</button>
+          )}
           <span aria-live="polite">{bookCount(result.rows.length, t)}</span>
         </div>
         <Grid
