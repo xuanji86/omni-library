@@ -32,18 +32,38 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const lastPosition = useRef(-1)
   const [active, activate] = useState(false)
   const [error, fail] = useState('')
-  if (playing) file = playing
+  if (playing) file = book.assets.find((a) => a.id === playing.id) ?? playing
   const chapters = book.assets.filter((a, i, files) => i === 0 || a.chapter !== files[i - 1].chapter)
   const index = chapters.findIndex((c) => c.chapter === file.chapter)
-  const native = useNativeAudio(t, false, {
+  const title = (a: Asset) =>
+    a.chapterTitle?.trim() ||
+    a.label?.trim() ||
+    (a.chapterNumber == null ? book.title : t('章节') + ' ' + a.chapterNumber)
+  const currentTitle = title(file)
+  const navigation = {
     previous: index > 0 ? () => start(chapters[index - 1]) : undefined,
     next: index + 1 < chapters.length ? () => start(chapters[index + 1]) : undefined,
-  })
+  }
+  const native = useNativeAudio(t, false, navigation)
+  useLayoutEffect(() => {
+    if (!ios || !active) return
+    const audio = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    if (!audio) return
+    const original = audio.type
+    audio.type = 'playback'
+    return () => {
+      audio.type = original
+    }
+  }, [active])
+  useLayoutEffect(() => {
+    if (active && player.current)
+      transport.chapter(player.current, currentTitle, navigation.previous, navigation.next)
+  }, [active, file.id, currentTitle, index, chapters.length, book.title, book.creator, transport.secret])
   const versions = book.assets.filter((a) => a.chapter === file.chapter)
   const list = useRef<HTMLDivElement>(null)
   const [filter, search] = useState('')
   const visible = chapters.filter((c) =>
-    [c.chapterNumber, c.chapterTitle].join(' ').toLowerCase().includes(filter.toLowerCase().trim()),
+    [c.chapterNumber, title(c)].join(' ').toLowerCase().includes(filter.toLowerCase().trim()),
   )
   useLayoutEffect(() => {
     const el = list.current?.querySelector<HTMLButtonElement>('[aria-current=step]')
@@ -160,11 +180,11 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const play = () => (book.finished ? start(chapters[0], 0) : start(file))
   return (
     <section className="ab-book">
-      <div className="ab-player">
+      <div className="ab-player" data-active={active || undefined}>
         <small>
           {t('当前章节')} · {index + 1} / {chapters.length}
         </small>
-        <h3>{file.chapterTitle}</h3>
+        <h3 aria-live="polite">{currentTitle}</h3>
         {versions.length > 1 && (
           <select
             aria-label={t('本章版本')}
@@ -182,8 +202,8 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
           <button
             title={t('上一章')}
             aria-label={t('上一章')}
-            disabled={index <= 0}
-            onClick={() => start(chapters[index - 1])}
+            disabled={!navigation.previous}
+            onClick={navigation.previous}
           >
             <SkipBack />
           </button>
@@ -195,7 +215,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
               style={{ display: active ? 'block' : 'none' }}
               controls
               preload="metadata"
-              onPlay={() => transport.start()}
+              aria-label={currentTitle}
               onPause={snapshot}
               onSeeked={snapshot}
               onTimeUpdate={(e) => {
@@ -216,8 +236,8 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
           <button
             title={t('下一章')}
             aria-label={t('下一章')}
-            disabled={index + 1 >= chapters.length}
-            onClick={() => start(chapters[index + 1])}
+            disabled={!navigation.next}
+            onClick={navigation.next}
           >
             <SkipForward />
           </button>
@@ -245,7 +265,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
             onClick={() => start(c.chapter === file.chapter ? file : c)}
           >
             <span>{String(c.chapterNumber).padStart(2, '0')}</span>
-            <b>{c.chapterTitle}</b>
+            <b>{title(c)}</b>
             {c.chapter === file.chapter ? (
               <Volume2 />
             ) : c.position > 0 ? (

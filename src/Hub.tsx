@@ -265,6 +265,10 @@ function Wall({
                   const secret = 'privateFile' in w
                   const shelf = shelves.get(w.library)!
                   const name = secret ? t('加密存储区') : shelf.name
+                  const resumeTitle =
+                    ios && !secret && !shelf.hidden && shelf.kind === 'audiobook' && w.resume && !w.finished
+                      ? w.assets.find((a) => a.id === w.resume)?.chapterTitle?.trim()
+                      : undefined
                   return (
                     <button
                       key={idOf(w)}
@@ -308,7 +312,8 @@ function Wall({
                             : shelf.catalog
                               ? (w.sourceMissing ? '来源已移除' : '仅目录') + (w.year ? ' · ' + w.year : '')
                               : shelf.kind === 'audiobook'
-                                ? [new Set(w.assets.map((a) => a.chapter)).size + ' ' + t('章节'), w.creator]
+                                ? resumeTitle ||
+                                  [new Set(w.assets.map((a) => a.chapter)).size + ' ' + t('章节'), w.creator]
                                     .filter(Boolean)
                                     .join(' · ')
                                 : [w.creator, w.year].filter(Boolean).join(' · ') || shelf.name}

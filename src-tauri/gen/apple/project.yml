@@ -45,6 +45,7 @@ targets:
       path: omni-library_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        UIBackgroundModes: [audio]
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         NSLocalNetworkUsageDescription: 用于连接同一网络中开启共享的 Mac。

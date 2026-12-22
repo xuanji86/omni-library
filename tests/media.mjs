@@ -442,6 +442,16 @@ try {
       new URL(route.request().url()).origin === base ? route.continue() : route.abort(),
     )
   }
+  // Keep Chromium's real MediaSession and capture only the hardware callbacks.
+  await p.addInitScript(() => {
+    const session = navigator.mediaSession
+    const bind = session.setActionHandler.bind(session)
+    window.commands = {}
+    session.setActionHandler = (action, handler) => {
+      bind(action, handler)
+      window.commands[action] = handler
+    }
+  })
   await p.goto(base)
   await p.getByLabel('访问令牌').fill(token)
   await click('连接服务端')
@@ -484,10 +494,55 @@ try {
       },
       [tracks[n - 1].id, seconds],
     )
+  const chapter = async (title) => {
+    assert.equal(await p.locator('.ab-player h3').innerText(), title)
+    assert.deepEqual(
+      await p.evaluate(() => {
+        const { title, artist } = navigator.mediaSession.metadata
+        return [title, artist]
+      }),
+      [title, '听见群岛'],
+    )
+  }
   await playing(1)
+  await chapter('序曲')
+  // Check the iOS stylesheet without switching away from the real HTTP audio stream.
+  const originalViewport = p.viewportSize()
+  await p.evaluate(() => document.documentElement.classList.add('ios'))
+  await p.setViewportSize({ width: 852, height: 393 })
+  for (const control of [p.locator('.ab-player h3'), btn('下一章')]) {
+    assert(
+      await control.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const center = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+        return r.top >= 0 && r.bottom <= innerHeight && el.contains(center)
+      }),
+      'Landscape must show the chapter and controls above the cover and editing tools',
+    )
+  }
+  await p.setViewportSize(originalViewport)
+  await p.evaluate(() => document.documentElement.classList.remove('ios'))
   await click('返回资源类型')
   await p.locator('.playback-dock audio').waitFor()
   await playing(1, 0.4)
+  await p.evaluate(() => {
+    if (window.commands.previoustrack) throw Error('Unexpected previous chapter')
+    window.oldNext = window.commands.nexttrack
+    window.oldNext()
+  })
+  await playing(2)
+  await chapter('潮声')
+  await p.evaluate(() => {
+    window.commands.pause()
+    window.commands.seekto({ seekTime: 2 })
+  })
+  assert(await p.locator('.ab-player audio').evaluate((a) => a.paused && a.currentTime === 2))
+  await p.evaluate(() => window.commands.play())
+  await playing(2, 2)
+  await p.evaluate(() => window.commands.previoustrack())
+  await playing(1)
+  await p.evaluate(() => window.oldNext())
+  await chapter('序曲')
   await click('全部媒体')
   await p.locator('.mh .ob-sidebar button').filter({ hasText: '有声演示' }).click()
   await click('听见群岛')
@@ -501,6 +556,7 @@ try {
     })
   await end()
   await playing(2)
+  await chapter('潮声')
   const saved = p.waitForResponse((res) => {
     if (!res.url().endsWith('/rpc')) return false
     const value = res.request().postDataJSON()
@@ -523,7 +579,10 @@ try {
   await playing(2, 6.9)
   await end()
   await playing(3)
+  await chapter('归途')
   await end()
+  await p.waitForFunction(() => navigator.mediaSession.metadata === null)
+  assert(await p.evaluate(() => Object.values(window.commands).every((handler) => handler === null)))
   await btn('从头再听').waitFor()
   assert.equal((await bookState()).finished, true)
   await click('从头再听')

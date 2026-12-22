@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { PlaceContext, usePlace } from './api'
 import { desktop, ios } from './connection'
+import { chapterSession } from './chapterSession'
 import './playback.css'
 
 type Command = { ticket: string; action: string; value: number }
@@ -51,6 +52,7 @@ class Transport {
   node = document.createElement('div')
   root = createRoot(this.node)
   ticket = ''
+  clearChapter?: () => void
   command?: (e: Command) => void
   attached = false
   revision = 0
@@ -95,6 +97,16 @@ class Transport {
     this.last = ''
     this.label.textContent = this.title
   }
+  chapter(audio: HTMLAudioElement, title: string, previous?: () => void, next?: () => void) {
+    if (owner !== this) return
+    this.clearChapter?.()
+    this.clearChapter = chapterSession(
+      audio,
+      this.secret ? { title: 'Omni Library' } : { title, artist: this.title, album: this.artist },
+      previous,
+      next,
+    )
+  }
   save(write: () => Promise<void>) {
     this.pending = this.pending.then(write, write)
     return this.pending
@@ -114,6 +126,8 @@ class Transport {
   end() {
     if (owner !== this) return
     owner = undefined
+    this.clearChapter?.()
+    this.clearChapter = undefined
     this.command = undefined
     announce(null)
     if (!this.attached) this.dispose()
