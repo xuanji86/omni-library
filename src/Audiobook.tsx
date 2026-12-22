@@ -159,7 +159,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
         if (ticket === generation.current && !el.error) fail(t('请点击播放控件继续收听。'))
       })
     }
-    if (ios) load(mediaURL(location, a))
+    if (ios) load(mediaURL(location, a, transport.secret))
     else if (desktop) {
       native.start(a, offset, (value) => save(a, value), ended, failed)
       lastPosition.current = -1

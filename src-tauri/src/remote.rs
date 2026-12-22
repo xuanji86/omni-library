@@ -2,11 +2,27 @@
 //! page is loaded into the privileged WebView and we never follow redirects.
 use reqwest::blocking::{multipart, Client, Response};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path, sync::Mutex, time::Duration};
+use std::{
+    io::Write,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use url::Url;
+
+// WebKit probes bytes 0-1, 0-7, then 0-65535 and re-reads tags inside
+// the same block. Keep only that authenticated block for this playback.
+const PREFIX_BYTES: u64 = 64 * 1024;
+struct Prefix {
+    uri: tauri::http::Uri,
+    received: Instant,
+    mime: tauri::http::HeaderValue,
+    bytes: Vec<u8>,
+}
 
 #[derive(Clone)]
 struct Connection {
+    prefix: Arc<Mutex<Option<Prefix>>>,
     space: String,
     origin: String,
     client: Client,
@@ -51,87 +67,26 @@ fn checked(resp: Response) -> Result<Response, String> {
     Err(msg.unwrap_or_else(|| format!("远程服务请求失败 ({code})")))
 }
 const ERROR: &str = "无法连接服务端，请检查地址、网络和证书";
-impl Remote {
-    #[cfg(target_os = "macos")]
-    pub fn pair_credentials(&self, address: &str) -> Result<(String, String), String> {
-        let guard = self.0.lock().map_err(|_| ERROR)?;
-        let c = guard
-            .as_ref()
-            .filter(|c| c.origin == address)
-            .ok_or(ERROR)?;
-        Ok((c.origin.clone(), c.token.clone()))
-    }
-
-    /// A connection made elsewhere, such as to a paired Mac with a pinned
-    /// certificate. Replaces any current connection.
-    #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
-    pub fn install(
+impl Connection {
+    fn fetch(
         &self,
-        origin: String,
-        token: String,
-        client: Client,
-        routes: crate::routes::Routes,
-    ) -> Result<(), String> {
-        routes.prefer(&origin);
-        *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
-            space: "primary".into(),
-            origin,
-            routes,
-            token,
-            client,
-        });
-        Ok(())
-    }
-
-    // Pin a playing stream to the authenticated connection it started on.
-    pub fn snapshot(&self, origin: &str) -> Result<Self, String> {
-        let conn = self
-            .0
-            .lock()
-            .map_err(|_| ERROR)?
-            .clone()
-            .filter(|c| c.origin == origin)
-            .ok_or(ERROR)?;
-        Ok(Self(Mutex::new(Some(conn))))
-    }
-
-    // The WebView gets only the selected track's opaque ID and size. The
-    // bearer never goes in a media URL or through the JS audio element.
-    pub fn audio(
-        &self,
-        req: tauri::http::Request<Vec<u8>>,
-    ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
+        id: &str,
+        size: u64,
+        start: u64,
+        end: u64,
+        head: bool,
+    ) -> Result<(tauri::http::HeaderValue, Vec<u8>), String> {
         use std::io::Read;
-        use tauri::http::{header, Method, Response};
-        let (id, len) = req
-            .uri()
-            .path()
-            .strip_prefix("/remote-")
-            .and_then(|x| x.split_once('-'))
-            .ok_or(ERROR)?;
-        let size = len.parse::<u64>()?;
-        if !omni_core::media::valid_id(id)
-            || !(1..=16_u64 << 30).contains(&size)
-            || !matches!(*req.method(), Method::GET | Method::HEAD)
-        {
-            return Err(ERROR.into());
-        }
-        let client = self.0.lock().map_err(|_| ERROR)?.clone().ok_or(ERROR)?;
-        let (start, end) = match req.headers().get(header::RANGE) {
-            Some(v) => crate::playback::range(v.to_str()?, size).ok_or(ERROR)?,
-            None => (0, size - 1),
-        };
-        let end = end.min(start + 2 * 1024 * 1024 - 1);
-        let head = req.method() == Method::HEAD;
+        use tauri::http::header;
         let range = format!("bytes {start}-{end}/{size}");
-        let (mime, body) = client.routes.read(
-            &client.origin,
+        self.routes.read(
+            &self.origin,
             |origin| {
-                Ok(client
+                Ok(self
                     .client
                     .get(format!("{origin}/api/v1/media/{id}"))
-                    .bearer_auth(&client.token)
-                    .header("x-omni-space", &client.space)
+                    .bearer_auth(&self.token)
+                    .header("x-omni-space", &self.space)
                     .header(header::RANGE, format!("bytes={start}-{end}"))
                     .timeout(Duration::from_secs(20)))
             },
@@ -163,7 +118,124 @@ impl Remote {
                 }
                 Ok(Some((mime, body)))
             },
-        )?;
+        )
+    }
+}
+
+impl Remote {
+    #[cfg(target_os = "macos")]
+    pub fn pair_credentials(&self, address: &str) -> Result<(String, String), String> {
+        let guard = self.0.lock().map_err(|_| ERROR)?;
+        let c = guard
+            .as_ref()
+            .filter(|c| c.origin == address)
+            .ok_or(ERROR)?;
+        Ok((c.origin.clone(), c.token.clone()))
+    }
+
+    /// A connection made elsewhere, such as to a paired Mac with a pinned
+    /// certificate. Replaces any current connection.
+    #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+    pub fn install(
+        &self,
+        origin: String,
+        token: String,
+        client: Client,
+        routes: crate::routes::Routes,
+    ) -> Result<(), String> {
+        routes.prefer(&origin);
+        *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
+            prefix: Default::default(),
+            space: "primary".into(),
+            origin,
+            routes,
+            token,
+            client,
+        });
+        Ok(())
+    }
+
+    // Pin a playing stream to the authenticated connection it started on.
+    pub fn snapshot(&self, origin: &str) -> Result<Self, String> {
+        let conn = self
+            .0
+            .lock()
+            .map_err(|_| ERROR)?
+            .clone()
+            .filter(|c| c.origin == origin)
+            .ok_or(ERROR)?;
+        Ok(Self(Mutex::new(Some(conn))))
+    }
+
+    // The WebView gets only the selected track's opaque ID and size. The
+    // bearer never goes in a media URL or through the JS audio element.
+    pub fn audio(
+        &self,
+        req: tauri::http::Request<Vec<u8>>,
+    ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
+        use tauri::http::{header, Method, Response};
+        let (id, len) = req
+            .uri()
+            .path()
+            .strip_prefix("/remote-")
+            .and_then(|x| x.split_once('-'))
+            .ok_or(ERROR)?;
+        let size = len.parse::<u64>()?;
+        if !omni_core::media::valid_id(id)
+            || !(1..=16_u64 << 30).contains(&size)
+            || !matches!(*req.method(), Method::GET | Method::HEAD)
+        {
+            return Err(ERROR.into());
+        }
+        let client = self.0.lock().map_err(|_| ERROR)?.clone().ok_or(ERROR)?;
+        let (start, end) = match req.headers().get(header::RANGE) {
+            Some(v) => crate::playback::range(v.to_str()?, size).ok_or(ERROR)?,
+            None => (0, size - 1),
+        };
+        let end = end.min(start + 2 * 1024 * 1024 - 1);
+        let head = req.method() == Method::HEAD;
+        let range = format!("bytes {start}-{end}/{size}");
+        // The play ID is only a reuse key, never sent to the server. Hidden
+        // libraries and the desktop decoder omit it and always fetch directly.
+        let startup = !head
+            && req
+                .uri()
+                .query()
+                .and_then(|q| q.strip_prefix("play="))
+                .is_some_and(|v| (1..=43).contains(&v.len()));
+        let cached = if startup {
+            let mut slot = client.prefix.lock().map_err(|_| ERROR)?;
+            let hit = slot
+                .as_ref()
+                .filter(|p| p.uri == *req.uri())
+                .filter(|p| p.received.elapsed() < Duration::from_secs(3))
+                .and_then(|p| {
+                    p.bytes
+                        .get(start as usize..=end as usize)
+                        .map(|bytes| (p.mime.clone(), bytes.to_vec()))
+                });
+            if hit.is_none() {
+                *slot = None;
+            }
+            hit
+        } else {
+            None
+        };
+        let (mime, body) = if let Some(hit) = cached {
+            hit
+        } else if startup && start == 0 && end == 1 && size > 2 {
+            let (mime, bytes) = client.fetch(id, size, 0, size.min(PREFIX_BYTES) - 1, false)?;
+            let probe = bytes[..2].to_vec();
+            *client.prefix.lock().map_err(|_| ERROR)? = Some(Prefix {
+                uri: req.uri().clone(),
+                received: Instant::now(),
+                mime: mime.clone(),
+                bytes,
+            });
+            (mime, probe)
+        } else {
+            client.fetch(id, size, start, end, head)?
+        };
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, mime)
             .header(header::ACCEPT_RANGES, "bytes")
@@ -226,6 +298,7 @@ impl Remote {
                     return Err("请将自部署服务端更新到 0.4 或更高版本".into());
                 }
                 *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
+                    prefix: Default::default(),
                     space: "primary".into(),
                     routes: Default::default(),
                     origin: origin.clone(),
@@ -243,18 +316,21 @@ impl Remote {
                 {
                     return Err(ERROR.into());
                 }
+                current.prefix = Default::default();
                 current.space = id.into();
                 return Ok(Value::Null);
             }
             "spaces" | "rpc" | "upload" | "download" | "privacy" => {}
             _ => return Err("无效操作".into()),
         }
-        let c = self
-            .0
-            .lock()
-            .map_err(|_| ERROR)?
-            .clone()
-            .ok_or("服务已断开，请重新连接")?;
+        let c = {
+            let mut guard = self.0.lock().map_err(|_| ERROR)?;
+            let current = guard.as_mut().ok_or("服务已断开，请重新连接")?;
+            if kind == "privacy" && req["call"]["action"] == "lock" {
+                current.prefix = Default::default();
+            }
+            current.clone()
+        };
         if req["address"] != c.origin
             || (!matches!(kind, "spaces" | "privacy")
                 && req["space"].as_str().unwrap_or("primary") != c.space)
@@ -391,6 +467,7 @@ mod tests {
         let other = origin.replace("127.0.0.1", "localhost");
         let routes = crate::routes::Routes::new(vec![origin.clone(), other]);
         *remote.0.lock().unwrap() = Some(Connection {
+            prefix: Default::default(),
             space: "primary".into(),
             origin: origin.clone(),
             token,
@@ -415,6 +492,71 @@ mod tests {
         worker.join().unwrap();
         Ok(())
     }
+    #[test]
+    fn webkit_probes_only_reuse_the_same_authenticated_play() -> omni_core::Result<()> {
+        use std::{
+            io::{BufRead, BufReader},
+            net::TcpListener,
+        };
+        use tauri::http::{header, Request};
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let origin = format!("http://{}", server.local_addr()?);
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let headers = BufReader::new(&stream)
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .to_lowercase();
+            assert!(headers.contains("authorization: bearer testing"));
+            assert!(headers.contains("range: bytes=0-65535"));
+            assert!(!headers.contains("play="));
+            write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-65535/70000\r\nContent-Type: audio/mpeg\r\nContent-Length: 65536\r\nConnection: close\r\n\r\n").unwrap();
+            stream
+                .write_all(&[0, 1, 2, 3, 4, 5, 6, 7].repeat(8192))
+                .unwrap();
+        });
+        let remote = Remote(Mutex::new(Some(Connection {
+            prefix: Default::default(),
+            space: "primary".into(),
+            origin: origin.clone(),
+            client: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .build()?,
+            token: "testing".into(),
+            routes: Default::default(),
+        })));
+        let request = |key: &str, range: &str| {
+            Request::builder()
+                .uri(format!("/remote-{}-70000{key}", "a".repeat(32)))
+                .header(header::RANGE, range)
+                .body(vec![])
+                .unwrap()
+        };
+        let read = |key: &str, range: &str| remote.audio(request(key, range));
+        let probe = read("?play=1", "bytes=0-1")?;
+        assert_eq!(probe.status(), 206);
+        assert_eq!(probe.headers()[header::CONTENT_RANGE], "bytes 0-1/70000");
+        assert_eq!(probe.headers()[header::CONTENT_LENGTH], "2");
+        assert_eq!(probe.body(), &[0, 1]);
+        // The server is now gone. Only probes fully inside this play can succeed.
+        worker.join().unwrap();
+        assert_eq!(read("?play=1", "bytes=0-65535")?.body().len(), 65536);
+        let tag = read("?play=1", "bytes=10-13")?;
+        assert_eq!(tag.headers()[header::CONTENT_RANGE], "bytes 10-13/70000");
+        assert_eq!(tag.body(), &[2, 3, 4, 5]);
+        assert!(read("", "bytes=0-7").is_err());
+        let original = remote.snapshot(&origin)?;
+        remote.run("select", json!({"address":origin,"space":"b".repeat(32)}))?;
+        assert!(read("?play=1", "bytes=0-7").is_err());
+        assert!(original.audio(request("?play=1", "bytes=0-7")).is_ok());
+        assert!(original.audio(request("?play=2", "bytes=0-7")).is_err());
+        Ok(())
+    }
+
     #[test]
     fn credentials_never_travel_to_unapproved_origins() {
         for url in [

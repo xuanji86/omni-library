@@ -213,10 +213,11 @@ export async function mediaFile(location: string, id: string, filename: string, 
 
 // iOS plays through WebKit's own media stack (AirPlay, Picture in Picture,
 // lock-screen controls) from the app's range-capable omnimedia scheme.
-export function mediaURL(location: string, file: { id: string; bytes: number }) {
-  return remote
-    ? 'omnimedia://localhost/remote-' + file.id + '-' + file.bytes
-    : 'omnimedia://localhost/' + encodeURIComponent(location) + '/' + file.id
+export function mediaURL(location: string, file: { id: string; bytes: number }, secret: boolean) {
+  if (!remote) return 'omnimedia://localhost/' + encodeURIComponent(location) + '/' + file.id
+  // Scope overlapping WebKit probes to one play, including replays of the same chapter.
+  const play = secret ? '' : '?play=' + crypto.getRandomValues(new Uint32Array(4)).join('.')
+  return 'omnimedia://localhost/remote-' + file.id + '-' + file.bytes + play
 }
 
 // The paired Mac's hidden libraries, unlocked for this device only.

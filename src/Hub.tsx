@@ -376,7 +376,7 @@ function Player({
       fail(false)
       if (ios) {
         transport.start()
-        setURL(mediaURL(location, file))
+        setURL(mediaURL(location, file, transport.secret))
       } else if (desktop)
         native.start(
           file,
