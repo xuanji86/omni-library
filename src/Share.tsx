@@ -1,7 +1,7 @@
 // Local network sharing. On the Mac: the switch, paired devices and the
 // pairing prompt. On iPhone and iPad: Macs nearby, pairing, and the lock for
 // hidden libraries of the Mac this device is browsing.
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Laptop, LockKeyhole, LockKeyholeOpen, MoreHorizontal, Wifi } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -171,7 +171,7 @@ export function PairPrompt() {
 }
 
 type Mac = { name: string; fingerprint: string; via?: '局域网' | 'Tailscale' | null; code?: string }
-type Found = { paired: Mac[]; found: Mac[] }
+type Found = { paired: Mac[]; found: Mac[]; searching: boolean }
 const nearby = <T,>(req: object) => invoke<T>('nearby', { req })
 
 type Offer = { format?: 'omnimedia'; id: string; name: string; works: number; bytes: number; sha: string }
@@ -381,25 +381,53 @@ export function NearbyMacs() {
     const current = () => live.current && generation.current === turn
     scanning.current = turn
     try {
-      const v = await nearby<Found>({ action: 'list' })
+      const paired = await nearby<Mac[]>({ action: 'list' })
       if (!current()) return
+      const known = new Set(paired.map((m) => m.fingerprint))
       set((old) => ({
-        ...v,
-        paired: v.paired.map((m) => ({
+        searching: !old,
+        found: old?.found.filter((m) => !known.has(m.fingerprint)) ?? [],
+        paired: paired.map((m) => ({
           ...m,
           via: old?.paired.find((p) => p.fingerprint === m.fingerprint)?.via,
         })),
       }))
-      await deviceChecks(
-        v.paired.map((m) => m.fingerprint),
-        current,
-        (fingerprint) => nearby<Mac['via']>({ action: 'probe', fingerprint }),
-        (id, via) =>
-          set(
-            (old) =>
-              old && { ...old, paired: old.paired.map((m) => (m.fingerprint === id ? { ...m, via } : m)) },
-          ),
+      const updates = new Channel<Mac>()
+      updates.onmessage = (mac) => {
+        if (!current() || known.has(mac.fingerprint)) return
+        set((old) =>
+          !old || old.found.some((m) => m.fingerprint === mac.fingerprint)
+            ? old
+            : { ...old, found: [...old.found, mac] },
+        )
+      }
+      const scan = invoke<Mac[]>('nearby_scan', { updates }).then(
+        (devices) => {
+          if (current())
+            set(
+              (old) =>
+                old && { ...old, searching: false, found: devices.filter((m) => !known.has(m.fingerprint)) },
+            )
+        },
+        (e) => {
+          if (!current()) return
+          set((old) => old && { ...old, searching: false, found: [] })
+          if (!paired.length) fail(String(e))
+        },
       )
+      await Promise.all([
+        scan,
+        deviceChecks(
+          [...known],
+          current,
+          (fingerprint) => nearby<Mac['via']>({ action: 'probe', fingerprint }),
+          (id, via) =>
+            set(
+              (old) =>
+                old && { ...old, paired: old.paired.map((m) => (m.fingerprint === id ? { ...m, via } : m)) },
+            ),
+        ),
+      ])
     } catch (e) {
       if (current()) fail(String(e))
     } finally {
@@ -492,7 +520,9 @@ export function NearbyMacs() {
       {notice && <p role="status">{notice}</p>}
       {!manual && !menu && error && <p role="alert">{error}</p>}
       {!macs.length && !error && (
-        <small>{list ? '未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。' : '正在查找设备…'}</small>
+        <small>
+          {!list || list.searching ? '正在查找设备…' : '未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。'}
+        </small>
       )}
       <div className="location-grid">
         {macs.map((m) => {

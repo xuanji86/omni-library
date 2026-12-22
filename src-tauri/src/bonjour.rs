@@ -186,12 +186,16 @@ pub struct Found {
     pub fingerprint: String,
 }
 
-/// Every share answering within `wait`. Blocking; call off the main thread.
+/// Report each resolved share immediately. Return false to stop a targeted lookup.
+/// Blocking; call off the main thread.
 #[cfg(any(target_os = "ios", test))]
-pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
-    use std::time::Instant;
+pub fn discover(
+    wait: std::time::Duration,
+    mut report: impl FnMut(Found) -> bool,
+) -> Result<(), String> {
+    use std::time::{Duration, Instant};
     struct Seen {
-        services: Vec<(String, String, u32)>,
+        services: std::collections::VecDeque<(String, String, String, u32)>,
         denied: bool,
     }
     extern "C" fn on_browse(
@@ -217,7 +221,7 @@ pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
         }
         let s = |p: *const c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
         seen.services
-            .push((s(name), format!("{}|{}", s(regtype), s(domain)), interface));
+            .push_back((s(name), s(regtype), s(domain), interface));
     }
     extern "C" fn on_resolve(
         _: Ref,
@@ -231,10 +235,9 @@ pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
         txt: *const u8,
         ctx: *mut c_void,
     ) {
-        // SAFETY: ctx is the Option<Found> passed below; pointers are valid
-        // for the duration of the callback.
-        let out = unsafe { &mut *(ctx as *mut Option<(String, u16, Vec<u8>)>) };
-        if err == 0 {
+        // SAFETY: each resolver owns a stable boxed slot until deallocation.
+        let out = unsafe { &mut *(ctx as *mut Option<Answer>) };
+        if err == 0 && len > 0 && !txt.is_null() && !host.is_null() {
             let host = unsafe { CStr::from_ptr(host) }
                 .to_string_lossy()
                 .into_owned();
@@ -242,26 +245,34 @@ pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
             *out = Some((host, u16::from_be(port), record));
         }
     }
-    // Pump one ref until `done` or the deadline.
-    fn pump(r: Ref, until: Instant, done: &dyn Fn() -> bool) {
-        // SAFETY: r is a live ref owned by the caller.
-        let fd = unsafe { DNSServiceRefSockFD(r) };
-        while !done() {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || fd < 0 {
-                return;
-            }
-            let mut p = libc_poll {
-                fd,
+    struct Service(Ref);
+    impl Drop for Service {
+        fn drop(&mut self) {
+            // SAFETY: only successfully created refs are wrapped. No callback
+            // runs outside DNSServiceProcessResult on this thread.
+            unsafe { DNSServiceRefDeallocate(self.0) }
+        }
+    }
+    type Answer = (String, u16, Vec<u8>);
+    struct Resolve {
+        service: Service,
+        name: String,
+        answer: Box<Option<Answer>>,
+        deadline: Instant,
+    }
+    impl Service {
+        fn descriptor(&self) -> libc_poll {
+            libc_poll {
+                // SAFETY: the ref lives until after poll returns.
+                fd: unsafe { DNSServiceRefSockFD(self.0) },
                 events: 1,
                 revents: 0,
-            };
-            // SAFETY: one pollfd on the stack.
-            let n = unsafe { poll(&mut p, 1, left.as_millis().min(1000) as i32) };
-            if n > 0 {
-                // SAFETY: the fd is readable; this runs the callbacks.
-                unsafe { DNSServiceProcessResult(r) };
             }
+        }
+        fn process(&self, p: &libc_poll) -> bool {
+            // SAFETY: process only readable fds, with their original contexts alive.
+            p.revents == 0
+                || (p.revents & 1 != 0 && unsafe { DNSServiceProcessResult(self.0) == 0 })
         }
     }
     #[repr(C)]
@@ -277,7 +288,7 @@ pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
 
     let kind = CString::new(SERVICE).unwrap();
     let mut seen = Seen {
-        services: vec![],
+        services: Default::default(),
         denied: false,
     };
     let mut r: Ref = std::ptr::null_mut();
@@ -296,60 +307,110 @@ pub fn browse(wait: std::time::Duration) -> Result<Vec<Found>, String> {
     if err != 0 || r.is_null() {
         return Err(DENIED.into());
     }
-    let start = Instant::now();
-    pump(r, start + wait, &|| false);
-    unsafe { DNSServiceRefDeallocate(r) };
-    if seen.denied && seen.services.is_empty() {
-        return Err(DENIED.into());
-    }
-    let mut found = vec![];
-    for (name, kd, interface) in seen.services {
-        let (regtype, domain) = kd.split_once('|').unwrap_or((&kd, "local."));
-        let (n, t, d) = (
-            CString::new(name.clone()).map_err(|_| "名称无效")?,
-            CString::new(regtype).map_err(|_| "名称无效")?,
-            CString::new(domain).map_err(|_| "名称无效")?,
-        );
-        let mut out: Option<(String, u16, Vec<u8>)> = None;
-        let mut rr: Ref = std::ptr::null_mut();
-        // SAFETY: out outlives the pump; rr is deallocated right after.
-        let err = unsafe {
-            DNSServiceResolve(
-                &mut rr,
-                0,
-                interface,
-                n.as_ptr(),
-                t.as_ptr(),
-                d.as_ptr(),
-                on_resolve,
-                (&mut out as *mut Option<(String, u16, Vec<u8>)>).cast(),
+    let browser = Service(r);
+    let until = Instant::now() + wait;
+    let mut pending = Vec::<Resolve>::new();
+    let mut reported = std::collections::HashSet::new();
+    loop {
+        let now = Instant::now();
+        let browsing = !seen.denied && now < until;
+        pending.retain(|v| v.deadline > now);
+        // Slow or unreachable interfaces must not block other Macs. Bound the
+        // number of live sockets as well as the total time spent per scan.
+        // lazy: 32 concurrent resolves, share a DNSService connection for larger networks.
+        while pending.len() < 32 && now < until + Duration::from_secs(2) {
+            let Some((name, kind, domain, interface)) = seen.services.pop_front() else {
+                break;
+            };
+            let (n, t, d) = (
+                CString::new(name.clone()),
+                CString::new(kind),
+                CString::new(domain),
+            );
+            let (Ok(n), Ok(t), Ok(d)) = (n, t, d) else {
+                continue;
+            };
+            let mut answer = Box::new(None::<Answer>);
+            let mut rr = std::ptr::null_mut();
+            // SAFETY: dns_sd copies the strings. Moving a Resolve never moves
+            // its boxed callback target, which outlives its Service.
+            let err = unsafe {
+                DNSServiceResolve(
+                    &mut rr,
+                    0,
+                    interface,
+                    n.as_ptr(),
+                    t.as_ptr(),
+                    d.as_ptr(),
+                    on_resolve,
+                    std::ptr::from_mut(answer.as_mut()).cast(),
+                )
+            };
+            if err == 0 && !rr.is_null() {
+                pending.push(Resolve {
+                    service: Service(rr),
+                    name,
+                    answer,
+                    deadline: now.min(until) + Duration::from_secs(2),
+                });
+            }
+        }
+        if !browsing && pending.is_empty() {
+            break;
+        }
+        let mut fds: Vec<_> = pending.iter().map(|v| v.service.descriptor()).collect();
+        let mut deadline = pending.iter().map(|v| v.deadline).min().unwrap_or(until);
+        if browsing {
+            fds.push(browser.descriptor());
+            deadline = deadline.min(until);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        // SAFETY: fds is non-empty and contains exactly the supplied pollfd count.
+        let n = unsafe {
+            poll(
+                fds.as_mut_ptr(),
+                fds.len() as u32,
+                left.as_millis().max(1) as i32,
             )
         };
-        if err != 0 || rr.is_null() {
-            continue;
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err("无法查找局域网设备".into());
         }
-        let slot = &out as *const Option<(String, u16, Vec<u8>)>;
-        // SAFETY: read-only peek at the slot the callback fills.
-        pump(
-            rr,
-            Instant::now() + std::time::Duration::from_secs(2),
-            &|| unsafe { (*slot).is_some() },
-        );
-        unsafe { DNSServiceRefDeallocate(rr) };
-        if let Some((host, port, record)) = out {
+        if browsing && !browser.process(&fds[pending.len()]) {
+            seen.denied = true;
+        }
+        for i in (0..pending.len()).rev() {
+            if fds[i].revents == 0 {
+                continue;
+            }
+            let mut item = pending.swap_remove(i);
+            if !item.service.process(&fds[i]) {
+                continue;
+            }
+            let Some((host, port, record)) = item.answer.take() else {
+                continue;
+            };
             if let Some(fp) = txt_value(&record, "fp") {
-                if !found.iter().any(|f: &Found| f.fingerprint == fp) {
-                    found.push(Found {
-                        name,
+                if reported.insert(fp.to_owned())
+                    && !report(Found {
+                        name: item.name,
                         host: host.trim_end_matches('.').to_owned(),
                         port,
                         fingerprint: fp.to_owned(),
-                    });
+                    })
+                {
+                    return Ok(());
                 }
             }
         }
     }
-    Ok(found)
+    if seen.denied && reported.is_empty() {
+        return Err(DENIED.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -361,13 +422,45 @@ mod tests {
     #[ignore = "needs local network permission"]
     fn a_browse_finds_an_advert() {
         let _ad = Advert::new(4242, &txt(&[("v", "1"), ("fp", "feedbeef")])).unwrap();
-        let found = browse(std::time::Duration::from_secs(2)).unwrap();
+        let mut found = vec![];
+        discover(std::time::Duration::from_secs(2), |mac| {
+            found.push(mac);
+            true
+        })
+        .unwrap();
         let me = found
             .iter()
             .find(|f| f.fingerprint == "feedbeef")
             .expect("advert not found");
         assert_eq!(me.port, 4242);
+        assert_eq!(
+            found.iter().filter(|f| f.fingerprint == "feedbeef").count(),
+            1
+        );
     }
+
+    #[test]
+    #[ignore = "needs local network permission"]
+    fn targeted_lookup_returns_before_the_browse_deadline() {
+        use std::time::{Duration, Instant};
+        let _ad = Advert::new(4243, &txt(&[("fp", "fast-lookup")])).unwrap();
+        let start = Instant::now();
+        let mut port = None;
+        let wait = Duration::from_secs(8);
+        discover(wait, |mac| {
+            if mac.fingerprint == "fast-lookup" {
+                port = Some(mac.port);
+            }
+            port.is_none()
+        })
+        .unwrap();
+        assert_eq!(port, Some(4243));
+        assert!(
+            start.elapsed() < wait,
+            "a resolved device must not wait for the full browse window"
+        );
+    }
+
     #[test]
     fn txt_round_trip() {
         let r = txt(&[("v", "1"), ("fp", "abcd")]);

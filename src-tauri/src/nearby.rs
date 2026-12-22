@@ -9,7 +9,13 @@ use crate::{
 use reqwest::blocking::Client;
 
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Manager};
 
 const LOOK: Duration = Duration::from_millis(1500);
@@ -19,7 +25,7 @@ const ERROR: &str = "无法连接这台 Mac，请确认它已打开 Omni Library
 pub struct Nearby {
     attempt: Mutex<Option<Attempt>>,
     store_lock: Mutex<()>,
-    found: Mutex<Vec<bonjour::Found>>,
+    scan: Mutex<Scan>,
     receiving: Mutex<Option<(String, tempfile::NamedTempFile)>>,
 }
 
@@ -52,11 +58,67 @@ fn message(r: reqwest::blocking::Response) -> String {
         .and_then(|v| v["error"].as_str().map(String::from))
         .unwrap_or_else(|| ERROR.into())
 }
+#[derive(Default)]
+struct Scan {
+    started: Option<Instant>,
+    found: Vec<bonjour::Found>,
+}
+impl Nearby {
+    fn recent(&self, fingerprint: &str) -> Option<bonjour::Found> {
+        let scan = self.scan.lock().unwrap();
+        // The screen refreshes every eight seconds. Never reuse an old
+        // advertisement after waking up on another network.
+        if scan.started?.elapsed() > Duration::from_secs(12) {
+            return None;
+        }
+        scan.found
+            .iter()
+            .find(|v| v.fingerprint == fingerprint)
+            .cloned()
+    }
+}
+
 fn find(fingerprint: &str) -> Result<bonjour::Found, String> {
-    bonjour::browse(LOOK)?
-        .into_iter()
-        .find(|f| f.fingerprint == fingerprint)
-        .ok_or_else(|| ERROR.into())
+    let mut selected = None;
+    bonjour::discover(LOOK, |mac| {
+        if mac.fingerprint != fingerprint {
+            return true;
+        }
+        selected = Some(mac);
+        false
+    })?;
+    selected.ok_or(ERROR.into())
+}
+
+#[tauri::command]
+pub async fn nearby_scan(
+    app: AppHandle,
+    updates: tauri::ipc::Channel<Value>,
+) -> Result<Vec<Value>, String> {
+    let started = Instant::now();
+    *app.state::<Nearby>().scan.lock().unwrap() = Scan {
+        started: Some(started),
+        found: Vec::new(),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Nearby>();
+        let mut devices = vec![];
+        bonjour::discover(LOOK, |mac| {
+            let item = json!({"name":mac.name,"fingerprint":mac.fingerprint});
+            {
+                let mut scan = state.scan.lock().unwrap();
+                if scan.started != Some(started) {
+                    return false;
+                }
+                scan.found.push(mac);
+            }
+            devices.push(item.clone());
+            updates.send(item).is_ok()
+        })?;
+        Ok(devices)
+    })
+    .await
+    .map_err(|_| "查找设备中断".to_string())?
 }
 // Discovery can overlap another screen forgetting a device. Update only
 // the record we actually probed; never resurrect a revoked pairing.
@@ -76,40 +138,50 @@ fn remember(app: &AppHandle, old: &Pairing, p: &Pairing, manual: bool) -> Result
     }
     Ok(())
 }
-fn probe(
-    app: &AppHandle,
-    old: &Pairing,
-    found: Option<&bonjour::Found>,
-    install: bool,
-) -> Result<String, String> {
-    let mut p = old.clone();
-    let client = pinned(&p.cert)?;
-    let mut url = None;
-    if let Some(m) = found.filter(|m| {
-        m.port >= 1024
-            && m.host.to_ascii_lowercase().ends_with(".local")
-            && crate::routes::dns(&m.host)
-    }) {
-        let mut candidate = p.clone();
-        candidate.host = m.host.clone();
+fn probe(app: &AppHandle, old: &Pairing, install: bool) -> Result<String, String> {
+    let client = pinned(&old.cert)?;
+    let state = app.state::<Nearby>();
+    // Bonjour is a hint, never an authority to change the saved host or port.
+    let check_lan = |mac: Option<bonjour::Found>| {
+        let Some(m) = mac.filter(|m| {
+            m.port >= 1024
+                && m.host.to_ascii_lowercase().ends_with(".local")
+                && crate::routes::dns(&m.host)
+                && (m.port != old.port || !m.host.eq_ignore_ascii_case(&old.host))
+        }) else {
+            return Ok(None);
+        };
+        let mut candidate = old.clone();
+        candidate.host = m.host;
         candidate.port = m.port;
-        // An unauthenticated advertisement must not redirect the stored port.
-        let same = candidate.host.eq_ignore_ascii_case(&p.host) && candidate.port == p.port;
-        if !same {
-            let lan = base(&candidate.host, candidate.port);
-            match candidate.probe(&client) {
-                Ok(actual) if actual == lan => {
-                    p = candidate;
-                    url = Some(actual);
-                }
-                Err(e) if e == REVOKED => return Err(e),
-                _ => {}
-            }
+        let lan = base(&candidate.host, candidate.port);
+        match candidate.probe(&client) {
+            Ok(url) if url == lan => Ok(Some((candidate, url))),
+            Err(e) if e == REVOKED => Err(e),
+            _ => Ok(None),
         }
-    }
-    let url = match url {
-        Some(u) => u,
-        None => p.probe(&client)?,
+    };
+    let hint = state.recent(&old.fingerprint);
+    let scanning = hint.is_none();
+    let (mut p, url) = if let Some(verified) = check_lan(hint)? {
+        verified
+    } else {
+        match old.probe(&client) {
+            Ok(url) => (old.clone(), url),
+            // A tap can beat the first discovery callback. Check for a moved
+            // Mac only after a failed dial, never after credential revocation.
+            Err(e) if scanning && e != REVOKED => {
+                let fresh = state.recent(&old.fingerprint).or_else(|| {
+                    if install {
+                        find(&old.fingerprint).ok()
+                    } else {
+                        None
+                    }
+                });
+                check_lan(fresh)?.ok_or(e)?
+            }
+            Err(e) => return Err(e),
+        }
     };
     let via = p.via(&url);
     if install || p.tails.is_empty() || via == "局域网" {
@@ -320,14 +392,7 @@ fn run(app: &AppHandle, req: Value) -> Result<Value, String> {
                 .find(|p| p.fingerprint == fingerprint)
                 .ok_or("已取消配对")?;
             if req["action"] == "probe" {
-                let mac = state
-                    .found
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .find(|m| m.fingerprint == fingerprint)
-                    .cloned();
-                return probe(app, &p, mac.as_ref(), false).map(Value::String);
+                return probe(app, &p, false).map(Value::String);
             }
             let info = delivery(&p, "list", "")?;
             Ok(if info.is_null() {
@@ -342,24 +407,10 @@ fn run(app: &AppHandle, req: Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "receive" | "decline" | "previewMedia" => receive(app, &req).map_err(|e| e.to_string()),
-        "list" => {
-            let paired = load(app)?;
-            let found = match bonjour::browse(LOOK) {
-                Ok(found) => found,
-                Err(e) if paired.is_empty() => return Err(e),
-                Err(_) => vec![],
-            };
-            *state.found.lock().unwrap() = found.clone();
-            Ok(json!({
-                "paired": paired.iter().map(|p| json!({
-                    "name": p.name, "fingerprint": p.fingerprint,
-                    "code": &bonjour::fingerprint(bonjour::fingerprint(p.token.as_bytes()).as_bytes())[..6],
-
-                })).collect::<Vec<_>>(),
-                "found": found.iter().filter(|f| !paired.iter().any(|p| p.fingerprint == f.fingerprint))
-                    .map(|f| json!({"name": f.name, "fingerprint": f.fingerprint})).collect::<Vec<_>>(),
-            }))
-        }
+        "list" => Ok(json!(load(app)?.iter().map(|p| json!({
+            "name": p.name, "fingerprint": p.fingerprint,
+            "code": &bonjour::fingerprint(bonjour::fingerprint(p.token.as_bytes()).as_bytes())[..6],
+        })).collect::<Vec<_>>())),
         "pair" => {
             let device = req["device"].as_str().unwrap_or("iPhone");
             let address = req["address"].as_str();
@@ -419,7 +470,10 @@ fn run(app: &AppHandle, req: Value) -> Result<Value, String> {
                     fingerprint: fp,
                 }
             } else {
-                find(fingerprint)?
+                match state.recent(fingerprint) {
+                    Some(mac) => mac,
+                    None => find(fingerprint)?,
+                }
             };
             let resp = open
                 .post(format!("{}/pair/start", base(&mac.host, mac.port)))
@@ -528,7 +582,7 @@ fn run(app: &AppHandle, req: Value) -> Result<Value, String> {
                 .iter()
                 .find(|v| v.fingerprint == fingerprint)
                 .ok_or("请先配对这台 Mac")?;
-            Ok(json!(probe(app, p, find(fingerprint).ok().as_ref(), true)?))
+            probe(app, p, true).map(Value::String)
         }
         "forget" => {
             let _lock = state.store_lock.lock().map_err(|_| ERROR)?;

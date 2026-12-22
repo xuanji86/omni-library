@@ -440,6 +440,8 @@ pub fn run() {
             lan::share,
             #[cfg(target_os = "ios")]
             nearby::nearby,
+            #[cfg(target_os = "ios")]
+            nearby::nearby_scan,
             #[cfg(target_os = "macos")]
             plugin::video_plugin,
             locations,
