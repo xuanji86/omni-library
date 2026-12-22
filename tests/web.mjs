@@ -416,7 +416,7 @@ try {
     await desktop.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
     await desktop.getByLabel('确认备份密码').fill('synthetic-password')
     await desktop.getByLabel(/我同意在本机钥匙串/).check()
-    await press('创建并配对')
+    await driver.withVolume('create', () => press('创建并配对'))
     const paired = desktop.locator('.location-card').filter({ hasText: '配对试验' })
     await paired.waitFor()
     await paired.click()
@@ -432,7 +432,7 @@ try {
         return r
       }
     })
-    await press('解锁并打开')
+    await driver.withVolume('open', () => press('解锁并打开'))
     await press('版本历史')
     await desktop.getByText('初始版本', { exact: true }).waitFor()
     const active = await desktop.evaluate(() => window.testSession)
@@ -455,7 +455,7 @@ try {
     await press('按需下载')
     await desktop.getByText(/已选 0 个/).waitFor()
     await desktop.locator('dialog').getByRole('button', { name: '关闭', exact: true }).click()
-    await press('锁定并返回')
+    await driver.withVolume('leave', () => press('锁定并返回'))
     await paired.waitFor()
     await assert.rejects(driver.dispatch('libraries', { action: 'list' }, active), /切换/)
     process.env.OMNI_TEST_ORIGIN = origin
@@ -474,10 +474,10 @@ try {
       await hit('配对试验')
       await second.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
       await second.getByLabel(/我同意在本机钥匙串/).check()
-      await hit('仅重建目录')
+      await otherDevice.withVolume('restore', () => hit('仅重建目录'))
       await second.locator('.location-card').filter({ hasText: '配对试验' }).click()
       await second.getByLabel('备份密码', { exact: true }).fill('synthetic-password')
-      await hit('解锁并打开')
+      await otherDevice.withVolume('open', () => hit('解锁并打开'))
       await hit('按需下载')
       const entries = second.locator('.pair-list label')
       await entries.nth(1).waitFor()
@@ -497,7 +497,7 @@ try {
       await hit('仅云端 · 下载此版本')
       await second.getByRole('button', { name: '在 Omni 内播放', exact: true }).waitFor()
       await hit('返回资源类型')
-      await hit('锁定并返回')
+      await otherDevice.withVolume('leave', () => hit('锁定并返回'))
       await second.getByRole('heading', { name: '选择媒体库' }).waitFor()
       console.log(
         'PASS new desktop recovery, no default selection, one download, evict and restore in detail',

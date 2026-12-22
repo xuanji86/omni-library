@@ -323,14 +323,27 @@ impl Disk {
             "加密卷仍在使用，请先推出原卷",
         )?;
         let run = |command: &mut Command| -> Result<()> {
+            #[cfg(test)]
+            let started = Instant::now();
             let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
             child.stdin.take().ok_or(BAD)?.write_all(pw.as_bytes())?;
+            let status = child.wait()?;
+            #[cfg(test)]
+            println!(
+                "OMNI-APFS:{} {}",
+                if command.get_args().next() == Some("create".as_ref()) {
+                    "create"
+                } else {
+                    "attach"
+                },
+                started.elapsed().as_millis()
+            );
             check(
-                child.wait()?.success(),
+                status.success(),
                 "无法创建或解锁加密卷，请核对密码及剩余空间",
             )
         };
@@ -395,11 +408,15 @@ impl Disk {
         Self::detach_path(&mount)
     }
     fn detach_path(mount: &Path) -> Result<()> {
+        #[cfg(test)]
+        let started = Instant::now();
         let out = Command::new("/usr/bin/hdiutil")
             .arg("detach")
             .arg(mount)
             .output()
             .map_err(|_| DETACH_ERROR)?;
+        #[cfg(test)]
+        println!("OMNI-APFS:detach {}", started.elapsed().as_millis());
         check(out.status.success(), DETACH_ERROR)?;
         if let Some(parent) = mount.parent() {
             let _ = fs::remove_file(parent.join(".mount-id"));

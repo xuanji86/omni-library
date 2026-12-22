@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -8,7 +10,13 @@ export function desktopDriver() {
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const pending = []
+  const volume = new EventEmitter()
   createInterface({ input: helper.stdout }).on('line', (line) => {
+    if (line.startsWith('OMNI-APFS:')) {
+      const [phase, ms] = line.slice('OMNI-APFS:'.length).split(' ')
+      pending[0].disk.push({ phase, ms: Number(ms) })
+      return
+    }
     if (!line.startsWith('OMNI:')) return
     const r = JSON.parse(line.slice(5)),
       { ok, fail } = pending.shift()
@@ -22,10 +30,47 @@ export function desktopDriver() {
     }),
   )
   function dispatch(op, args = {}, location = null) {
-    return new Promise((ok, fail) => {
-      pending.push({ ok, fail })
+    const start = performance.now()
+    const disk = []
+    const result = new Promise((ok, fail) => {
+      pending.push({ ok, fail, disk })
       helper.stdin.write(JSON.stringify([op, args, location]) + '\n')
     })
+    if (op === 'paired' || op === 'locations')
+      volume.emit(op + '/' + args.req.action, { disk, result, start })
+    return result
+  }
+
+  // Disk Arbitration can spend over 10s waiting for each eject approval.
+  // Account only for actual hdiutil time, never app work or a missing UI update.
+  async function withVolume(action, click) {
+    const event = action === 'leave' ? 'locations/leave' : 'paired/' + action
+    const request = once(volume, event, { signal: AbortSignal.timeout(15000) })
+    const [[{ disk, result, start }]] = await Promise.all([request, click()])
+    let timer
+    try {
+      await Promise.race([
+        result,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error(event + ' did not finish within 90s')), 90000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    const appMs = Math.round(performance.now() - start) - disk.reduce((sum, d) => sum + d.ms, 0)
+    console.log(event, disk, 'app ms', appMs)
+    const phases = {
+      create: ['create', 'attach', 'detach'],
+      restore: ['create', 'attach', 'detach'],
+      open: ['attach'],
+      leave: ['detach'],
+    }
+    assert.deepEqual(
+      disk.map((d) => d.phase),
+      phases[action],
+    )
+    assert(appMs < 15000, event + ' exceeded 15s outside hdiutil')
   }
 
   async function attach(p, errors, pick, save, updates) {
@@ -82,6 +127,7 @@ export function desktopDriver() {
   }
   return {
     dispatch,
+    withVolume,
     attach,
     close: () => {
       helper.stdin.end()
