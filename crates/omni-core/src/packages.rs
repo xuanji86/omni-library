@@ -131,6 +131,14 @@ fn initialize(dir: &Path) -> Result<String> {
     Ok(digest(&raw))
 }
 
+// Validate a delivery before exposing it to another device. The destination
+// repeats validation against its own local editions during installation.
+pub fn inspect_catalog(path: &Path) -> Result<u64> {
+    let dir = tempdir(&std::env::temp_dir().canonicalize()?)?;
+    let version = unpack(path, dir.path())?;
+    Ok(validation::validate(dir.path(), &json!({"extra":[]}), &version)?.works)
+}
+
 fn unpack(path: &Path, dir: &Path) -> Result<String> {
     let mut zip = crate::ebook::open_zip(path)?;
     // lazy: 2 GiB per catalog. Larger libraries need separately validated volumes.

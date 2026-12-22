@@ -141,7 +141,7 @@ fn commit(
                 let after = paths::checksum(&staged)?;
                 require(
                     before != after && paths::checksum(&paths::index_path(&books))? == before,
-                    "本机索引已变化，请重新打开书库",
+                    "本机索引已变化，请重新打开媒体库",
                 )?;
                 let journal = tmp.join("replace.json");
                 let change = json!({
@@ -519,7 +519,7 @@ fn manage(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result<Valu
                 && e["trashID"] == a["trashID"]
                 && e["id"] == a["sourceID"]
         })
-        .ok_or("本机索引已变化，请重新打开书库")?;
+        .ok_or("本机索引已变化，请重新打开媒体库")?;
     let old = candidates[pos].clone();
     let src = paths::managed_path(&books, &old)?;
     require(
@@ -642,7 +642,7 @@ fn collect(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result<Val
         &mut input.take(size.saturating_add(1)),
         &mut fs::File::create_new(&file)?,
     )?;
-    require(n == size && n > 0, "文件大小与书库不一致")?;
+    require(n == size && n > 0, "文件大小与媒体库不一致")?;
     let raw = paths::checksum(&file)?;
     let hash = paths::md5(&file)?;
     let expected = string(a, "expectedHash")?;
@@ -653,7 +653,7 @@ fn collect(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result<Val
         let path = paths::managed_path(&books, e)?;
         if path.is_file() && paths::checksum(&path)? == raw {
             return Ok(
-                json!({"status":"duplicate","message":"已在书库","workID":e["id"],"title":e["title"],"language":e["language"],"localFile":e["file"]}),
+                json!({"status":"duplicate","message":"已在媒体库","workID":e["id"],"title":e["title"],"language":e["language"],"localFile":e["file"]}),
             );
         }
     }

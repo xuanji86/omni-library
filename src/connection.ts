@@ -4,9 +4,12 @@ import * as dialog from '@tauri-apps/plugin-dialog'
 export const desktop = '__TAURI_INTERNALS__' in window
 // iPadOS WebKit reports a Mac platform; touch points tell it apart.
 export const ios =
-  desktop && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))
+  desktop &&
+  (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))
 export const iphone = ios && /iPhone|iPod/.test(navigator.userAgent)
 export let remote: string | null = null
+export let pairedMac = false
 let bearer = ''
 let space = 'primary'
 export async function cloudSpaces<T>(call: object): Promise<T> {
@@ -33,8 +36,20 @@ export function picked(list: FileList) {
 export function forgetFiles() {
   files.clear()
 }
+// The iOS picker imports a sandbox copy but serializes its path as a file URL.
+function pickedPath(path: string) {
+  if (!path.startsWith('file:')) return path
+  const url = new URL(path)
+  if (url.host || url.search || url.hash) throw Error('文件位置无效')
+  return decodeURIComponent(url.pathname)
+}
 export const open = desktop
-  ? dialog.open
+  ? ios
+    ? ((async (options: dialog.OpenDialogOptions) => {
+        const result = await dialog.open(options)
+        return Array.isArray(result) ? result.map(pickedPath) : result && pickedPath(result)
+      }) as typeof dialog.open)
+    : dialog.open
   : (function (options: dialog.OpenDialogOptions = {}) {
       return new Promise<string | string[] | null>((resolve) => {
         const input = document.createElement('input')
@@ -59,6 +74,8 @@ function basename(value: string) {
   )
 }
 export const save: typeof dialog.save = async (options = {}) => {
+  // iOS presents the Files picker only after Rust has finished writing.
+  if (ios) return basename(options.defaultPath || 'download')
   if (!remote) return dialog.save(options)
   const defaultPath = basename(options.defaultPath || 'download')
   return desktop ? dialog.save({ ...options, defaultPath }) : defaultPath
@@ -71,6 +88,7 @@ function server<T>(kind: string, req: object = {}) {
 }
 export async function initialize() {
   if (desktop) remote = await server<string | null>('status')
+  if (ios && remote) pairedMac = await server<boolean>('paired_status')
 }
 async function request(endpoint: string, body?: FormData | string, token = bearer) {
   const response = await fetch('/api/v1/' + endpoint, {

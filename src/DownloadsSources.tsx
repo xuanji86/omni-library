@@ -1,4 +1,4 @@
-import { remote } from './connection'
+import { ios, remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -127,7 +127,7 @@ export function SourceSettings({
         return
       if (
         action === 'reset' &&
-        !(await confirm(t('清空全部镜像？默认书库没有下载来源。'), { title: t('清空镜像'), kind: 'warning' }))
+        !(await confirm(t('清空全部镜像？默认媒体库没有下载来源。'), { title: t('清空镜像'), kind: 'warning' }))
       )
         return
       if (
@@ -207,7 +207,7 @@ export function SourceSettings({
       <fieldset disabled={busy}>
         <div className="dl-fields">
           <label>{t('下载位置')}</label>
-          {remote ? (
+          {remote || ios ? (
             <span>{t('按需保存到设备')}</span>
           ) : (
             <div className="line">

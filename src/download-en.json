@@ -1,4 +1,7 @@
 {
+  "已取消保存": "Save cancelled",
+  "已保存到设备": "Saved to device",
+  "可保存到设备": "Ready to save to device",
   "无合适样本，已跳过测速": "No suitable sample. Speed test skipped.",
   "匹配该文件的来源均已暂停，请在管理下载源中查看恢复时间或手动选择镜像重试": "Matching sources are temporarily paused. Check resume times in Sources or choose a mirror manually.",
   "已启用的来源不覆盖此文件，请选择其他来源": "Enabled sources do not include this file. Select another source.",
@@ -37,7 +40,7 @@
   "替换": "Replace",
   "Omni 来源清单": "Omni Source List",
   "移除「{name}」？已下载文件不受影响。": "Remove “{name}”? Your downloaded files will be kept.",
-  "清空全部镜像？默认书库没有下载来源。": "Clear all mirrors? The library has no default download sources.",
+  "清空全部镜像？默认媒体库没有下载来源。": "Clear all mirrors? The library has no default download sources.",
   "清空镜像": "Clear Mirrors",
   "会向选择的已启用来源发送参考文件的 MD5，传输并校验样本后立即丢弃。": "Send a sample file’s MD5 to the selected enabled sources? The sample will be downloaded, verified and discarded.",
   "测试速度": "Test Speed",

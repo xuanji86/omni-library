@@ -5,12 +5,21 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Laptop, LockKeyhole, LockKeyholeOpen, MoreHorizontal, Wifi } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ios, privacy, remote } from './connection'
+import { ios, privacy, remote, pairedMac } from './connection'
+import { FilmPreview, type FilmPlan, type Decisions } from './FilmPackages'
+import { deviceChecks } from './deviceChecks'
+import { size } from './api'
 import { Modal } from './ui'
 
-type Device = { id: string; name: string; paired: number }
+type Device = { id: string; name: string; paired: number; code: string; offer?: Offer }
 type Request = { id: string; name: string; code: string }
-type Status = { enabled: boolean; running: number | null; devices: Device[]; pending: Request[] }
+type Status = {
+  hosts?: string[]
+  enabled: boolean
+  running: number | null
+  devices: Device[]
+  pending: Request[]
+}
 const share = (req: object) => invoke<Status>('share', { req })
 
 export function ShareButton() {
@@ -32,6 +41,7 @@ export function ShareButton() {
 function ShareSettings() {
   const [s, set] = useState<Status>()
   const [error, fail] = useState('')
+  const [sending, send] = useState('')
   const run = (req: object) => {
     fail('')
     return share(req).then(set, (e) => fail(String(e)))
@@ -39,6 +49,14 @@ function ShareSettings() {
   useEffect(() => {
     void run({ action: 'status' })
   }, [])
+  useEffect(() => {
+    if (!s?.devices.some((d) => d.offer) || sending) return
+    const timer = window.setTimeout(
+      () => void share({ action: 'status' }).then(set, (e) => fail(String(e))),
+      3000,
+    )
+    return () => clearTimeout(timer)
+  }, [s, sending])
   if (!s) return error ? <p role="alert">{error}</p> : null
   return (
     <div className="share-settings">
@@ -50,19 +68,62 @@ function ShareSettings() {
         />
         在局域网中共享媒体库
       </label>
-      <small>仅允许已配对设备浏览、编辑、下载和播放本机库中的内容（含引用原件）。隐藏库需另行解锁。加密存储区和加密配对库不共享。</small>
+      <small>
+        仅允许已配对设备浏览、编辑、下载和播放本机库中的内容（含引用原件）。隐藏库需另行解锁。加密存储区和加密配对库不共享。
+      </small>
       {error && <p role="alert">{error}</p>}
-      {!!s.devices.length && (
-        <ul className="share-devices">
-          {s.devices.map((d) => (
-            <li key={d.id} className="between">
-              <span>
-                <Laptop size={15} /> {d.name}
-              </span>
-              <button onClick={() => void run({ action: 'revoke', id: d.id })}>移除</button>
-            </li>
+      {!!s.running && !!s.hosts?.length && (
+        <div className="tail-address">
+          <b>Tailscale 连接地址</b>
+          {s.hosts.map((h) => (
+            <code key={h}>
+              {h.includes(':') ? '[' + h + ']' : h}:{s.running}
+            </code>
           ))}
-        </ul>
+          <small>已配对设备会自动记住地址。异地首次连接时，在「我的设备」中输入任一地址。</small>
+        </div>
+      )}
+      {!!s.devices.length && (
+        <>
+          <small>
+            按配对编号选设备，在设备首页的「我的设备」核对编号。每台可暂存一个数据包，接收方打开首页或连接 Mac
+            后确认导入。关闭共享或退出应用将清空待接收项。
+          </small>
+          <ul className="share-devices">
+            {s.devices.map((d) => (
+              <li key={d.id}>
+                <div className="between">
+                  <span>
+                    <Laptop size={15} /> {d.name} · {d.code}
+                  </span>
+                  <div className="line">
+                    {d.offer ? (
+                      <button onClick={() => void run({ action: 'withdraw', id: d.id, offer: d.offer?.id })}>
+                        撤回
+                      </button>
+                    ) : (
+                      <button
+                        disabled={!s.running || !!sending}
+                        onClick={() => {
+                          send(d.id)
+                          void run({ action: 'sendCatalog', id: d.id }).finally(() => send(''))
+                        }}
+                      >
+                        {sending === d.id ? '校验中…' : '推送数据包…'}
+                      </button>
+                    )}
+                    <button onClick={() => void run({ action: 'revoke', id: d.id })}>移除</button>
+                  </div>
+                </div>
+                {d.offer && (
+                  <small>
+                    待接收 · {d.offer.name} · {d.offer.works} 部 · {size(d.offer.bytes)}
+                  </small>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   )
@@ -72,16 +133,25 @@ function ShareSettings() {
 export function PairPrompt() {
   const [queue, set] = useState<Request[]>([])
   useEffect(() => {
-    void share({ action: 'status' }).then((s) => set(s.pending), () => {})
+    void share({ action: 'status' }).then(
+      (s) => set(s.pending),
+      () => {},
+    )
     const off = listen<Request>('share-pair', (e) =>
       set((q) => (q.some((r) => r.id === e.payload.id) ? q : [...q, e.payload])),
     )
-    return () => void off.then((f) => f())
+    const cancelled = listen<string>('share-pair-cancelled', (e) =>
+      set((q) => q.filter((r) => r.id !== e.payload)),
+    )
+    return () => {
+      void off.then((f) => f())
+      void cancelled.then((f) => f())
+    }
   }, [])
   const r = queue[0]
   if (!r) return null
   const answer = (action: 'approve' | 'deny') => {
-    set((q) => q.slice(1))
+    set((q) => q.filter((item) => item.id !== r.id))
     void share({ action, id: r.id }).catch(() => {})
   }
   return (
@@ -100,24 +170,246 @@ export function PairPrompt() {
   )
 }
 
-type Mac = { name: string; fingerprint: string; online?: boolean }
+type Mac = { name: string; fingerprint: string; via?: '局域网' | 'Tailscale' | null; code?: string }
 type Found = { paired: Mac[]; found: Mac[] }
 const nearby = <T,>(req: object) => invoke<T>('nearby', { req })
+
+type Offer = { format?: 'omnimedia'; id: string; name: string; works: number; bytes: number; sha: string }
+type Delivery = { mac: string; fingerprint: string; info: Offer }
+type Target = { place: string; location?: string; library?: string; name: string }
+
+export function CatalogInbox() {
+  const [offers, set] = useState<Delivery[]>([])
+  const [current, select] = useState<Delivery>()
+  const [plan, preview] = useState<FilmPlan>()
+  const [take, change] = useState<Decisions>({})
+  const films = current?.info.format === 'omnimedia'
+  function clearPlan() {
+    preview(undefined)
+    change({})
+    if (plan) void nearby({ action: 'clearPreview' }).catch(() => {})
+  }
+  const [targets, list] = useState<Target[]>([])
+  const [choice, choose] = useState('')
+  const [busy, wait] = useState(false)
+  const [message, show] = useState('')
+  const [error, fail] = useState('')
+  useEffect(() => {
+    if (current || message) return
+    let stopped = false
+    let timer: number
+    async function check() {
+      if (document.visibilityState === 'visible') {
+        const ids: string[] = await nearby<string[]>({ action: 'peers' }).catch(() => [])
+        if (!stopped) set((rows) => rows.filter((r) => ids.includes(r.fingerprint)))
+        await deviceChecks(
+          ids,
+          () => !stopped,
+          (fingerprint) => nearby<Delivery | null>({ action: 'inbox', fingerprint }),
+          (id, offer) => {
+            set((rows) => {
+              const others = rows.filter((r) => r.fingerprint !== id)
+              return offer ? [...others, offer] : others
+            })
+          },
+        )
+      }
+      if (!stopped) timer = window.setTimeout(check, 10000)
+    }
+    void check()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [current, message])
+  async function review(d: Delivery) {
+    choose('')
+    list([])
+    fail('')
+    select(d)
+    wait(true)
+    try {
+      const choices = await nearby<Target[]>({ action: 'targets', films: d.info.format === 'omnimedia' })
+      list(choices)
+      if (!choices.length) fail('请先在本机创建一个可用媒体库。')
+    } catch (e) {
+      fail(String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  async function finish(d: Delivery, target?: Target) {
+    wait(true)
+    fail('')
+    try {
+      if (target && films && !plan) {
+        preview(
+          await nearby<FilmPlan>({
+            action: 'previewMedia',
+            fingerprint: d.fingerprint,
+            id: d.info.id,
+            sha: d.info.sha,
+            place: target.place,
+          }),
+        )
+        return
+      }
+      const result = await nearby<{ ack: boolean } | null>({
+        stamp: plan?.stamp,
+        take,
+        action: target ? 'receive' : 'decline',
+        fingerprint: d.fingerprint,
+        id: d.info.id,
+        sha: d.info.sha,
+        place: target?.place,
+        library: target?.library,
+      })
+      clearPlan()
+      set(offers.filter((o) => o !== d))
+      select(undefined)
+      if (target)
+        show(
+          '已导入「' +
+            target.name +
+            '」' +
+            (result?.ack ? '' : '。Mac 未收到回执，请在 Mac 上撤回待接收项。'),
+        )
+    } catch (e) {
+      clearPlan()
+      fail(String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <>
+      {!current && (
+        <div className="catalog-inbox">
+          {message ? (
+            <button onClick={() => show('')}>{message}　关闭</button>
+          ) : (
+            offers.map((d) => (
+              <button key={d.info.id} onClick={() => void review(d)}>
+                {d.mac} 发来{d.info.format ? '影视数据包' : '书目包'} · {d.info.name}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+      {current && (
+        <Modal
+          title={films ? '接收影视数据包' : '接收书目数据包'}
+          close={() => {
+            if (!busy) {
+              clearPlan()
+              select(undefined)
+            }
+          }}
+        >
+          <div className="share-settings">
+            <strong>
+              {current.mac} · {current.info.name}
+            </strong>
+            <span>
+              {current.info.works} 部作品 · {size(current.info.bytes)}
+            </span>
+            <label>
+              接收媒体库
+              <select
+                disabled={busy}
+                value={choice}
+                onChange={(e) => {
+                  clearPlan()
+                  choose(e.target.value)
+                }}
+              >
+                <option value="">{films ? '请选择本机媒体库' : '请选择本机电子书媒体库'}</option>
+                {targets.map((b, i) => (
+                  <option key={i} value={String(i)}>
+                    {b.location && b.location + ' / '}
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {films ? (
+              plan ? (
+                <FilmPreview plan={plan} take={take} change={change} />
+              ) : (
+                <small>预览后再确认导入，不会下载视频。</small>
+              )
+            ) : (
+              <small>
+                仅切换所选媒体库的公共书目和封面。保留本机藏书及个人记录，可在「书目数据包」中恢复上一版。
+              </small>
+            )}
+            {error && <p role="alert">{error}</p>}
+            <div className="between">
+              <button disabled={busy} onClick={() => void finish(current)}>
+                拒绝
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !choice}
+                onClick={() => void finish(current, targets[Number(choice)])}
+              >
+                {busy ? '处理中…' : films && !plan ? '预览目录' : '确认导入'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
 
 export function NearbyMacs() {
   const [list, set] = useState<Found>()
   const [error, fail] = useState('')
-  const [pairing, show] = useState<{ name: string; code: string }>()
+  const [pairing, show] = useState<{ name: string; code: string; request: string }>()
+  const pending = useRef<string | undefined>(undefined)
   const [busy, wait] = useState('')
   const [menu, pop] = useState<Mac>()
+  const [manual, edit] = useState(false)
+  const [notice, report] = useState('')
+  const scanning = useRef(0)
   const live = useRef(true)
-  async function look() {
+  const generation = useRef(0)
+  async function look(force = false) {
+    if (scanning.current && !force) return
+    const turn = ++generation.current
+    const current = () => live.current && generation.current === turn
+    scanning.current = turn
     try {
       const v = await nearby<Found>({ action: 'list' })
-      if (live.current) set(v)
+      if (!current()) return
+      set((old) => ({
+        ...v,
+        paired: v.paired.map((m) => ({
+          ...m,
+          via: old?.paired.find((p) => p.fingerprint === m.fingerprint)?.via,
+        })),
+      }))
+      await deviceChecks(
+        v.paired.map((m) => m.fingerprint),
+        current,
+        (fingerprint) => nearby<Mac['via']>({ action: 'probe', fingerprint }),
+        (id, via) =>
+          set(
+            (old) =>
+              old && { ...old, paired: old.paired.map((m) => (m.fingerprint === id ? { ...m, via } : m)) },
+          ),
+      )
     } catch (e) {
-      if (live.current) fail(String(e))
+      if (current()) fail(String(e))
+    } finally {
+      if (scanning.current === turn) scanning.current = 0
     }
+  }
+  function cancel() {
+    const request = pending.current
+    pending.current = undefined
+    if (request) void nearby({ action: 'cancel', request })
   }
   useEffect(() => {
     live.current = true
@@ -126,7 +418,7 @@ export function NearbyMacs() {
     return () => {
       live.current = false
       clearInterval(timer)
-      void nearby({ action: 'cancel' })
+      cancel()
     }
   }, [])
   async function connect(m: Mac) {
@@ -141,30 +433,67 @@ export function NearbyMacs() {
       wait('')
     }
   }
-  async function pair(m: Mac) {
-    wait(m.fingerprint)
+  async function pair(m?: Mac, address?: string) {
+    wait(m?.fingerprint || 'manual')
+    report('')
     fail('')
     try {
       const device = /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'iPad'
-      show(await nearby<{ name: string; code: string }>({ action: 'pair', fingerprint: m.fingerprint, device }))
+      const result = await nearby<{ name: string; code: string; request: string; existing?: boolean }>({
+        action: 'pair',
+        fingerprint: m?.fingerprint,
+        device,
+        address,
+      })
+      if (!live.current) {
+        if (result.request) void nearby({ action: 'cancel', request: result.request })
+        return
+      }
+      edit(false)
+      pop(undefined)
+      if (result.existing) {
+        report('已验证 Tailscale 地址，原配对继续有效。')
+        void look(true)
+        return
+      }
+      pending.current = result.request
+      show(result)
       for (;;) {
-        const r = await nearby<{ waiting?: boolean }>({ action: 'wait' })
+        const r = await nearby<{ waiting?: boolean }>({ action: 'wait', request: result.request })
+        if (pending.current !== result.request || !live.current) return
         if (!r?.waiting) break
       }
+      pending.current = undefined
       location.reload()
     } catch (e) {
-      if (live.current) fail(String(e))
+      if (live.current && String(e) !== '配对已取消') fail(String(e))
+      cancel()
       show(undefined)
     } finally {
       wait('')
     }
   }
   const macs = [...(list?.paired ?? []), ...(list?.found ?? [])]
-  if (!macs.length && !error) return null
+
   return (
     <section className="nearby">
-      <h2>附近的 Mac</h2>
-      {error && <p role="alert">{error}</p>}
+      <div className="between device-head">
+        <h2>我的设备</h2>
+        <button
+          disabled={!!busy}
+          onClick={() => {
+            fail('')
+            edit(true)
+          }}
+        >
+          添加 Tailscale 设备
+        </button>
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      {!manual && !menu && error && <p role="alert">{error}</p>}
+      {!macs.length && !error && (
+        <small>{list ? '未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。' : '正在查找设备…'}</small>
+      )}
       <div className="location-grid">
         {macs.map((m) => {
           const paired = list!.paired.includes(m)
@@ -172,21 +501,40 @@ export function NearbyMacs() {
             <div className="location-slot" key={m.fingerprint}>
               <button
                 className="location-card tone-cloud"
-                disabled={!!busy || (paired && !m.online)}
+                disabled={!!busy}
                 aria-label={m.name}
                 onClick={() => void (paired ? connect(m) : pair(m))}
               >
                 <span className="place-art">
                   <Laptop />
                 </span>
-                <strong>{m.name}</strong>
+                <strong>
+                  {m.name}
+                  {m.code && ' · ' + m.code}
+                </strong>
                 <small>
-                  <i className={!paired || m.online ? 'online' : ''} />
-                  {busy === m.fingerprint ? '正在连接…' : paired ? (m.online ? '已配对' : '不在线') : '轻点配对'}
+                  <i className={!paired || m.via ? 'online' : ''} />
+                  {busy === m.fingerprint
+                    ? '正在连接…'
+                    : paired
+                      ? m.via
+                        ? '已配对 · ' + m.via
+                        : m.via === undefined
+                          ? '正在检测…'
+                          : '离线 · 轻点重试'
+                      : '轻点配对'}
                 </small>
               </button>
               {paired && (
-                <button className="place-more" aria-label={'管理 ' + m.name} onClick={() => pop(m)}>
+                <button
+                  className="place-more"
+                  aria-label={'管理 ' + m.name}
+                  disabled={!!busy}
+                  onClick={() => {
+                    fail('')
+                    pop(m)
+                  }}
+                >
                   <MoreHorizontal />
                 </button>
               )}
@@ -199,7 +547,7 @@ export function NearbyMacs() {
           title={'与 ' + pairing.name + ' 配对'}
           close={() => {
             show(undefined)
-            void nearby({ action: 'cancel' })
+            cancel()
           }}
         >
           <div className="share-pair">
@@ -208,17 +556,54 @@ export function NearbyMacs() {
           </div>
         </Modal>
       )}
-      {menu && (
-        <Modal title={menu.name} close={() => pop(undefined)}>
-          <button
-            className="danger"
-            onClick={() => {
+      {(menu || manual) && (
+        <Modal
+          title={menu?.name || '添加 Tailscale 设备'}
+          close={() => {
+            if (!busy) {
               pop(undefined)
-              void nearby({ action: 'forget', fingerprint: menu.fingerprint }).then(look)
+              edit(false)
+              fail('')
+            }
+          }}
+        >
+          <form
+            className="share-settings"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void pair(menu, String(new FormData(e.currentTarget).get('address')))
             }}
           >
-            取消配对
-          </button>
+            <small>
+              填写 Mac「局域网共享」中显示的 IP 或 MagicDNS 名称和端口。
+              {menu ? '仅允许原配对设备，验证后保留原配对。' : '已配对的设备会直接更新地址。'}
+            </small>
+            <input
+              name="address"
+              aria-label="Tailscale 地址"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              placeholder="mac.example.ts.net:53359"
+            />
+            {error && <p role="alert">{error}</p>}
+            <button className="primary" disabled={!!busy}>
+              {busy ? '正在验证…' : menu ? '更新 Tailscale 地址' : '连接'}
+            </button>
+          </form>
+          {menu && (
+            <button
+              disabled={!!busy}
+              className="danger"
+              onClick={() => {
+                pop(undefined)
+                void nearby({ action: 'forget', fingerprint: menu.fingerprint }).then(() => look(true))
+              }}
+            >
+              取消配对
+            </button>
+          )}
         </Modal>
       )}
     </section>
@@ -276,7 +661,13 @@ export function LanLock({ changed }: { changed: () => void }) {
               void unlock()
             }}
           >
-            <input ref={field} type="password" autoFocus aria-label="Mac 上的密码" placeholder="Mac 上的密码" />
+            <input
+              ref={field}
+              type="password"
+              autoFocus
+              aria-label="Mac 上的密码"
+              placeholder="Mac 上的密码"
+            />
             {error && <p role="alert">{error}</p>}
             <button className="primary" disabled={busy}>
               解锁
@@ -288,5 +679,5 @@ export function LanLock({ changed }: { changed: () => void }) {
   )
 }
 
-// A paired Mac is reached by its Bonjour name; a self-hosted server is not.
-export const lanMac = () => ios && !!remote && /\.local:\d+$/.test(remote)
+// A paired Mac may use Bonjour, MagicDNS or a Tailscale IP.
+export const lanMac = () => ios && !!remote && pairedMac

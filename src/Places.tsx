@@ -580,13 +580,13 @@ export function Categories({
       <main className="place-body">
         <div className="place-heading">
           <div>
-            <h1>{t(picker ? '选择书库' : '资源类型')}</h1>
+            <h1>{t(picker ? '选择电子书媒体库' : '资源类型')}</h1>
             <p>{t(picker ? '打开独立的电子书架' : '浏览当前媒体库中的资源')}</p>
           </div>
           {data && (
-            <button onClick={manage} aria-label={t(picker ? '管理书库' : '全部媒体')}>
+            <button onClick={manage} aria-label={t(picker ? '管理电子书媒体库' : '全部媒体')}>
               <Search />
-              {t(picker ? '管理书库' : '全部媒体')}
+              {t(picker ? '管理电子书媒体库' : '全部媒体')}
               <ChevronRight />
             </button>
           )}

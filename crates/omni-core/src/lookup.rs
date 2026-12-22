@@ -273,7 +273,7 @@ pub(crate) fn md5_context(
         // A shared server may have been reconfigured after the confirmation dialog.
         require(
             !template.is_empty() && args["md5Lookup"] == template,
-            "MD5 服务已变更，请刷新书库后重新确认",
+            "MD5 服务已变更，请刷新媒体库后重新确认",
         )?;
         Some(storage::md5_endpoint(template, &hash)?)
     } else {
@@ -404,7 +404,7 @@ pub(crate) fn with_md5(
     let mut failed = false;
     if let Some(mut row) = local {
         if clean(&mut row) {
-            resolved.push(("当前书库", row));
+            resolved.push(("当前媒体库", row));
         }
     }
     if let Some(url) = endpoint {

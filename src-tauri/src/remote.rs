@@ -10,6 +10,7 @@ struct Connection {
     space: String,
     origin: String,
     client: Client,
+    routes: crate::routes::Routes,
     token: String,
 }
 #[derive(Default)]
@@ -63,11 +64,19 @@ impl Remote {
 
     /// A connection made elsewhere, such as to a paired Mac with a pinned
     /// certificate. Replaces any current connection.
-    #[cfg(target_os = "ios")]
-    pub fn install(&self, origin: String, token: String, client: Client) -> Result<(), String> {
+    #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+    pub fn install(
+        &self,
+        origin: String,
+        token: String,
+        client: Client,
+        routes: crate::routes::Routes,
+    ) -> Result<(), String> {
+        routes.prefer(&origin);
         *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
             space: "primary".into(),
             origin,
+            routes,
             token,
             client,
         });
@@ -113,41 +122,48 @@ impl Remote {
             None => (0, size - 1),
         };
         let end = end.min(start + 2 * 1024 * 1024 - 1);
-        let res = client
-            .client
-            .get(format!("{}/api/v1/media/{id}", client.origin))
-            .bearer_auth(client.token)
-            .header("x-omni-space", &client.space)
-            .header(header::RANGE, format!("bytes={start}-{end}"))
-            .timeout(Duration::from_secs(20))
-            .send()?;
-        let range = format!("bytes {start}-{end}/{size}");
-        if res.status().as_u16() != 206
-            || res
-                .headers()
-                .get(header::CONTENT_RANGE)
-                .and_then(|s| s.to_str().ok())
-                != Some(&range)
-        {
-            return Err(ERROR.into());
-        }
-        let mime = res
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .ok_or(ERROR)?
-            .clone();
-        let kind = mime.to_str()?;
-        if !kind.starts_with("audio/") && !kind.starts_with("video/") {
-            return Err(ERROR.into());
-        }
-        let mut body = vec![];
         let head = req.method() == Method::HEAD;
-        if !head {
-            res.take(end - start + 2).read_to_end(&mut body)?;
-            if body.len() as u64 != end - start + 1 {
-                return Err(ERROR.into());
-            }
-        }
+        let range = format!("bytes {start}-{end}/{size}");
+        let (mime, body) = client.routes.read(
+            &client.origin,
+            |origin| {
+                Ok(client
+                    .client
+                    .get(format!("{origin}/api/v1/media/{id}"))
+                    .bearer_auth(&client.token)
+                    .header("x-omni-space", &client.space)
+                    .header(header::RANGE, format!("bytes={start}-{end}"))
+                    .timeout(Duration::from_secs(20)))
+            },
+            |res| {
+                if res.status().as_u16() != 206
+                    || res
+                        .headers()
+                        .get(header::CONTENT_RANGE)
+                        .and_then(|s| s.to_str().ok())
+                        != Some(&range)
+                {
+                    return Err(ERROR.into());
+                }
+                let mime = res
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .ok_or(ERROR)?
+                    .clone();
+                let kind = mime.to_str().map_err(|_| ERROR)?;
+                if !kind.starts_with("audio/") && !kind.starts_with("video/") {
+                    return Err(ERROR.into());
+                }
+                let mut body = vec![];
+                if !head
+                    && (res.take(end - start + 2).read_to_end(&mut body).is_err()
+                        || body.len() as u64 != end - start + 1)
+                {
+                    return Ok(None);
+                }
+                Ok(Some((mime, body)))
+            },
+        )?;
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, mime)
             .header(header::ACCEPT_RANGES, "bytes")
@@ -165,6 +181,14 @@ impl Remote {
 
     pub fn run(&self, kind: &str, mut req: Value) -> Result<Value, String> {
         match kind {
+            "paired_status" => {
+                return Ok(json!(self
+                    .0
+                    .lock()
+                    .map_err(|_| ERROR)?
+                    .as_ref()
+                    .is_some_and(|c| c.routes.paired())))
+            }
             "status" => {
                 return Ok(json!(self
                     .0
@@ -203,6 +227,7 @@ impl Remote {
                 }
                 *self.0.lock().map_err(|_| ERROR)? = Some(Connection {
                     space: "primary".into(),
+                    routes: Default::default(),
                     origin: origin.clone(),
                     token,
                     client,
@@ -237,25 +262,46 @@ impl Remote {
             return Err("服务端已切换，请重新打开".into());
         }
         let call = req["call"].take();
-        let post = c
-            .client
-            .post(format!("{}/api/v1/{kind}", c.origin))
-            .header("x-omni-space", &c.space)
-            .bearer_auth(&c.token);
+        let post = |origin: &str| {
+            c.client
+                .post(format!("{origin}/api/v1/{kind}"))
+                .header("x-omni-space", &c.space)
+                .bearer_auth(&c.token)
+        };
         if kind == "upload" {
             let src = Path::new(req["local"].as_str().ok_or(ERROR)?);
             if !src.is_absolute() || !src.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Err("请选择可读的普通文件".into());
             }
-            let form = multipart::Form::new()
-                .text("request", call.to_string())
-                .file("file", src)
-                .map_err(|_| "无法读取所选文件")?;
-            return checked(post.multipart(form).send().map_err(|_| ERROR)?)?
-                .json()
-                .map_err(|_| ERROR.to_owned());
+            return checked(c.routes.send(&c.origin, |url| {
+                let form = multipart::Form::new()
+                    .text("request", call.to_string())
+                    .file("file", src)
+                    .map_err(|_| "无法读取所选文件")?;
+                Ok(post(url).multipart(form))
+            })?)?
+            .json()
+            .map_err(|_| ERROR.to_owned());
         }
-        let mut response = checked(post.json(&call).send().map_err(|_| ERROR)?)?;
+        let build = |url: &str| Ok(post(url).json(&call));
+        let readonly = match kind {
+            "spaces" => call["action"] == "list",
+            "privacy" => call["action"] == "status",
+            "rpc" => match call["op"].as_str() {
+                Some("detail" | "cover" | "thumbnail") => true,
+                Some("libraries") => matches!(
+                    call["args"]["action"].as_str(),
+                    Some("list" | "overview" | "browse")
+                ),
+                _ => false,
+            },
+            _ => false,
+        };
+        if readonly {
+            return c
+                .routes
+                .read(&c.origin, build, |r| crate::routes::json_body(checked(r)?));
+        }
         if kind == "download" {
             let dest = Path::new(req["local"].as_str().ok_or(ERROR)?);
             if !dest.is_absolute() {
@@ -268,10 +314,15 @@ impl Remote {
                 .map_err(|_| "保存目录不可用")?;
             let mut tmp =
                 tempfile::NamedTempFile::new_in(parent).map_err(|_| "无法创建暂存文件")?;
-            let size = response.content_length();
-            let n = std::io::copy(&mut response, &mut tmp).map_err(|_| "传输中断")?;
-            if n == 0 || size.is_some_and(|s| s != n) {
-                return Err("传输不完整".into());
+            let mut copy = |r| crate::routes::copy_body(checked(r)?, tmp.as_file_mut(), None);
+            if matches!(
+                call["op"].as_str(),
+                Some("media" | "book" | "ready" | "catalog" | "preferences_export" | "mirrors")
+            ) {
+                c.routes.read(&c.origin, build, copy)?;
+            } else {
+                // Publishing an index advances its sequence, even through /download.
+                copy(c.routes.send(&c.origin, build)?)?.ok_or("传输不完整")?;
             }
             tmp.flush()
                 .and_then(|_| tmp.as_file().sync_all())
@@ -280,7 +331,9 @@ impl Remote {
                 .map_err(|_| "无法保存，请选择未使用的文件名")?;
             Ok(Value::Null)
         } else {
-            response.json().map_err(|_| ERROR.to_owned())
+            checked(c.routes.send(&c.origin, build)?)?
+                .json()
+                .map_err(|_| ERROR.to_owned())
         }
     }
 }
@@ -288,6 +341,80 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncated_read_retries_same_range_or_restarts_unpublished_file() -> omni_core::Result<()> {
+        use std::{io::Read, net::TcpListener};
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let origin = format!("http://{}", server.local_addr()?);
+        let worker = std::thread::spawn(move || {
+            for (range, bytes) in [
+                (true, "xx"),
+                (true, "good"),
+                (false, "old"),
+                (false, "file"),
+            ] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut data = Vec::new();
+                let mut byte = [0; 1];
+                while !data.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    data.push(byte[0]);
+                }
+                let request = String::from_utf8(data).unwrap().to_lowercase();
+                let n = request
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: "))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap();
+                stream.read_exact(&mut vec![0; n]).unwrap();
+                let status = if range {
+                    assert!(request.contains("range: bytes=4-7"));
+                    "206 Partial Content\r\nContent-Range: bytes 4-7/12\r\nContent-Type: audio/flac"
+                } else {
+                    assert!(request.contains("/api/v1/download"));
+                    "200 OK"
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{bytes}"
+                )
+                .unwrap();
+            }
+        });
+        let remote = Remote::default();
+        let token = "a".repeat(64);
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()?;
+        let other = origin.replace("127.0.0.1", "localhost");
+        let routes = crate::routes::Routes::new(vec![origin.clone(), other]);
+        *remote.0.lock().unwrap() = Some(Connection {
+            space: "primary".into(),
+            origin: origin.clone(),
+            token,
+            client,
+            routes,
+        });
+        let id = "b".repeat(32);
+        let audio = remote.audio(
+            tauri::http::Request::builder()
+                .uri(format!("/remote-{id}-12"))
+                .header("Range", "bytes=4-7")
+                .body(vec![])?,
+        )?;
+        assert_eq!(audio.body(), b"good");
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("测试.flac");
+        remote.run(
+            "download",
+            json!({"address":origin,"call":{"op":"media","args":{"id":id}},"local":file}),
+        )?;
+        assert_eq!(std::fs::read(file)?, b"file");
+        worker.join().unwrap();
+        Ok(())
+    }
     #[test]
     fn credentials_never_travel_to_unapproved_origins() {
         for url in [

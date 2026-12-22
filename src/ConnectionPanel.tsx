@@ -38,11 +38,11 @@ export function ConnectionPanel({
         })
       }}
     >
-      <h3>{t(remote ? '服务端书库' : desktop ? '本机书库 · 离线模式' : '连接书库')}</h3>
+      <h3>{t(remote ? '服务端媒体库' : desktop ? '本机媒体库 · 离线模式' : '连接媒体库')}</h3>
       {remote ? (
         <>
           <p>{remote}</p>
-          <p>{t('更改将保存到共享书库。断开不会删除数据。')}</p>
+          <p>{t('更改将保存到共享媒体库。断开不会删除数据。')}</p>
           <button disabled={busy || blocked} type="button" onClick={() => run(disconnect)}>
             {t(desktop ? '断开并返回首页' : '退出登录')}
           </button>
@@ -51,7 +51,7 @@ export function ConnectionPanel({
         <>
           {desktop && (
             <>
-              <p>{t('连接后使用独立的服务端书库，不自动同步本机数据。重启后可重新选择媒体库。')}</p>
+              <p>{t('连接后使用独立的服务端媒体库，不自动同步本机数据。重启后可重新选择媒体库。')}</p>
               <label>
                 {t('服务端地址')}
                 <input

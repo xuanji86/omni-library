@@ -8,6 +8,7 @@ cargo fmt --all --check
 cargo clippy --release --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --release -- --nocapture
 node tests/ui.mjs
+node tests/film-packages.mjs
 cargo build --release --locked -p omni-server
 node tests/web.mjs
 node tests/media.mjs

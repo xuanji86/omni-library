@@ -230,7 +230,7 @@ pub fn recover(home: &Path) -> Result<()> {
         if books.try_exists()? {
             let interrupted = backup.join("interrupted");
             check_link(&interrupted)?;
-            require(!interrupted.try_exists()?, "中断的书库副本已存在")?;
+            require(!interrupted.try_exists()?, "中断的媒体库副本已存在")?;
             fs::rename(&books, interrupted)?;
         }
         fs::rename(original, books)?;
@@ -289,7 +289,7 @@ pub fn finish_replacement(books: &Path) -> Result<()> {
             let active = active.ok_or("本机数据库缺失，无法确认替换状态")?;
             require(
                 &active == before || &active == after,
-                "本机索引已变化，请重新打开书库",
+                "本机索引已变化，请重新打开媒体库",
             )?;
             &active == after
         }
@@ -343,7 +343,7 @@ pub fn finish_move(books: &Path) -> Result<()> {
     };
     require(
         change["before"] == active || change["after"] == active,
-        "本机索引已变化，请重新打开书库",
+        "本机索引已变化，请重新打开媒体库",
     )?;
     let mut keep = managed_path(books, &change["old"])?;
     let mut remove = managed_path(books, &change["new"])?;
@@ -393,7 +393,7 @@ pub fn publish_move(
     if store::checked_database(books)?.try_exists()? {
         require(
             store::published_hash(books)? == before,
-            "本机索引已变化，请重新打开书库",
+            "本机索引已变化，请重新打开媒体库",
         )?;
     }
     let after = checksum(staged)?;

@@ -1,6 +1,6 @@
 {
   "下载位置、镜像与测速": "Download Folder, Mirrors & Speed Tests",
-  "书库为空": "Your library is empty",
+  "媒体库为空": "Your library is empty",
   "书目数据包": "Catalog",
   "书目数据包…": "Catalog…",
   "偏好仅保存在本机": "Preferences are saved on this device.",
@@ -13,7 +13,7 @@
   "全部语言": "All languages",
   "切换边栏": "Toggle Sidebar",
   "双击还原": "Double-click to reset",
-  "启动或返回首页时应用这些筛选。点击「清除全部」可浏览整个书库。": "These filters apply at startup and when you return home. Choose Clear All to browse the full library.",
+  "启动或返回首页时应用这些筛选。点击「清除全部」可浏览整个媒体库。": "These filters apply at startup and when you return home. Choose Clear All to browse the full library.",
   "导入 JSON": "Import JSON",
   "导入偏好设置": "Import Preferences",
   "导入文件夹…": "Import Folder…",
@@ -36,10 +36,10 @@
   "本机": "Local",
   "正在处理…": "Working…",
   "浏览视图": "Library view",
-  "离开书库设置": "Leave Library Settings",
+  "离开媒体库设置": "Leave Library Settings",
   "离开后会放弃尚未保存的偏好。是否继续？": "Discard unsaved preferences and continue?",
   "秒": "s",
-  "空书库": "Empty library",
+  "空媒体库": "Empty library",
   "立即恢复默认偏好？本机藏书、下载记录和已添加的来源都会保留。": "Restore default preferences? Your local books, download history and sources will be kept.",
   "简体中文": "简体中文",
   "管理下载源…": "Manage Sources…",
@@ -56,7 +56,7 @@
   "边栏宽度": "Sidebar width",
   "降序排列": "Descending order",
   "隐藏边栏": "Hide Sidebar",
-  "（当前书库未找到）": " (not in this library)",
+  "（当前媒体库未找到）": " (not in this library)",
   "1 部": "1 book",
   "1 个远程版本": "1 remote edition"
 }

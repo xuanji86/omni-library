@@ -128,8 +128,8 @@ export function Inspector({
     if (action === 'move') return edit({ kind: 'move', edition: e })
     if (
       action === 'trash' &&
-      !(await confirm('仅将书库内的这个副本移到回收站，原始文件不受影响。', {
-        title: t('移入书库回收站'),
+      !(await confirm('仅将媒体库内的这个副本移到回收站，原始文件不受影响。', {
+        title: t('移入媒体库回收站'),
         kind: 'warning',
       }))
     )

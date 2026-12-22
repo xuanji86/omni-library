@@ -1,0 +1,71 @@
+.fp-panel,
+.fp-preview {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fp-panel,
+.fp-preview fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+}
+.fp-panel h3,
+.fp-preview p,
+.fp-panel p {
+  margin: 0 0 8px;
+}
+.fp-panel p,
+.fp-preview p,
+.fp-open small {
+  color: var(--sub);
+  line-height: 1.55;
+}
+.fp-panel [role='alert'] {
+  color: light-dark(#9e3018, #ffa99b);
+}
+.fp-panel section,
+.fp-preview section {
+  border-radius: 12px;
+  background: var(--control);
+  padding: 14px;
+}
+.fp-preview section p {
+  margin: 8px 0 0;
+}
+.fp-preview legend {
+  padding: 10px 0 4px;
+}
+.fp-open,
+.fp-open small {
+  display: flex;
+  text-align: left;
+}
+.fp-panel .fp-open {
+  justify-content: start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+}
+.fp-open svg {
+  width: 26px;
+  height: 26px;
+}
+.fp-panel label,
+.fp-preview label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+}
+.fp-panel label svg,
+.fp-preview svg {
+  flex: none;
+  width: 18px;
+}
+.fp-panel section > button {
+  margin-top: 12px;
+  width: 100%;
+}

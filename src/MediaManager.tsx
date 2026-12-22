@@ -93,7 +93,7 @@ export function MediaManager({
     (r.number + ' ' + r.title).toLowerCase().includes(query.toLowerCase()),
   )
   const batch = items.filter((i) => i.library === shelf)
-  const options = shelves.filter((s) => s.kind === l.kind && s.id !== shelf && !s.archived)
+  const options = shelves.filter((s) => s.kind === l.kind && s.id !== shelf && !s.archived && !s.catalog)
   const files = (w?.assets || []).filter((a) => !audio || a.chapter === (current || w?.assets[0])?.chapter)
   async function run(f: () => Promise<void>) {
     if (busy) return

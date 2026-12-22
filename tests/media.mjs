@@ -581,7 +581,7 @@ try {
   await click('创建')
   await btn('导入媒体').waitFor()
   await p.locator('.mh .ob-sidebar button').filter({ hasText: '阅读计划' }).click()
-  await click('进入书库')
+  await click('进入媒体库')
   await p.locator('.ob-tile').filter({ hasText: '白昼航线' }).first().click()
   await btn('已收藏').waitFor()
   await click('已收藏')

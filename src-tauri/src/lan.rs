@@ -40,6 +40,10 @@ struct Device {
     // SHA-256 of the token. The token itself is never stored on the Mac.
     hash: String,
     paired: u64,
+    #[serde(skip)]
+    issued: Option<(String, String, Instant)>,
+    #[serde(skip)]
+    connections: Vec<std::sync::Weak<tokio::sync::Notify>>,
 }
 struct Pending {
     id: String,
@@ -69,6 +73,7 @@ struct Inner<R: Runtime> {
     key: Vec<u8>,
     fingerprint: String,
     devices: Mutex<Vec<Device>>,
+    deliveries: Mutex<HashMap<String, Offer>>,
     pending: Mutex<Vec<Pending>>,
     unlock: Mutex<HashMap<String, Unlock>>,
     running: Mutex<Option<Running>>,
@@ -139,6 +144,7 @@ impl<R: Runtime> Share<R> {
             cert,
             key,
             devices: Mutex::new(devices),
+            deliveries: Default::default(),
             pending: Default::default(),
             unlock: Default::default(),
             running: Default::default(),
@@ -203,7 +209,11 @@ impl<R: Runtime> Share<R> {
                 // connections authorized. Stop in-flight streams as well.
                 let mut closed = stopped.clone();
                 tokio::spawn(async move {
+                    let revoked = Arc::new(tokio::sync::Notify::new());
+                    let app = app.layer(Extension(revoked.clone()));
                     tokio::select! {
+                        biased;
+                        _=revoked.notified()=>{},
                         _=closed.changed()=>{},
                         _=async {
                     let Ok(Ok(tls)) =
@@ -230,6 +240,7 @@ impl<R: Runtime> Share<R> {
     fn stop(&self) {
         self.0.running.lock().unwrap().take();
         self.0.pending.lock().unwrap().clear();
+        self.0.deliveries.lock().unwrap().clear();
         for item in self.0.unlock.lock().unwrap().values_mut() {
             item.access.set_unlocked(false);
         }
@@ -241,15 +252,29 @@ impl<R: Runtime> Share<R> {
         )
         .map_err(|_| "无法保存设备列表".into())
     }
+    fn queue(&self, id: &str, offer: Offer) -> Result<(), String> {
+        let devices = self.0.devices.lock().unwrap();
+        if !devices.iter().any(|d| d.id == id) || !self.enabled() {
+            return Err("共享已关闭或配对已移除".into());
+        }
+        let mut pending = self.0.deliveries.lock().unwrap();
+        if pending.contains_key(id) {
+            return Err("请先撤回待接收的数据包".into());
+        }
+        pending.insert(id.to_owned(), offer);
+        Ok(())
+    }
     fn status(&self) -> Value {
         let now = Instant::now();
         let mut pending = self.0.pending.lock().unwrap();
         pending.retain(|p| p.until > now);
+        let devices = self.0.devices.lock().unwrap();
+        let offers = self.0.deliveries.lock().unwrap();
         json!({
             "enabled": self.enabled(),
             "running": self.0.running.lock().unwrap().as_ref().map(|r| r.port),
-            "devices": self.0.devices.lock().unwrap().iter()
-                .map(|d| json!({"id":d.id,"name":d.name,"paired":d.paired})).collect::<Vec<_>>(),
+            "devices": devices.iter()
+                .map(|d| json!({"id":d.id,"name":d.name,"paired":d.paired,"code":&sha256(d.hash.as_bytes())[..6],"offer":offers.get(&d.id).map(|o| &o.info)})).collect::<Vec<_>>(),
             "pending": pending.iter().filter(|p| p.verdict.is_none())
                 .map(|p| json!({"id":p.id,"name":p.name,"code":p.code})).collect::<Vec<_>>(),
         })
@@ -281,6 +306,8 @@ impl<R: Runtime> Share<R> {
                         name: p.name.clone(),
                         hash: sha256(token.as_bytes()),
                         paired: now(),
+                        issued: Some((p.id.clone(), p.nonce.clone(), p.until)),
+                        connections: Vec::new(),
                     };
                     let mut devices = self.0.devices.lock().unwrap();
                     let mut next = devices.clone();
@@ -290,12 +317,49 @@ impl<R: Runtime> Share<R> {
                     p.verdict = Some(Some((token, device.id)));
                 }
             }
+            "sendCatalog" => {
+                use tauri_plugin_dialog::DialogExt;
+                let app = self.0.app.clone();
+                let offer = tauri::async_runtime::spawn_blocking(move || {
+                    let Some(file) = app
+                        .dialog()
+                        .file()
+                        .add_filter("媒体数据包", &["omnicatalog", "stcatalog", "omnimedia"])
+                        .blocking_pick_file()
+                    else {
+                        return Ok(None);
+                    };
+                    let path = file.into_path().map_err(|_| "请选择本机书目包")?;
+                    Offer::new(&path).map(Some)
+                })
+                .await
+                .map_err(|_| "读取数据包中断")??;
+                if let Some(offer) = offer {
+                    self.queue(id, offer)?;
+                }
+            }
+            "withdraw" => {
+                let mut offers = self.0.deliveries.lock().unwrap();
+                if offers.get(id).is_some_and(|o| o.info["id"] == req["offer"]) {
+                    offers.remove(id);
+                }
+            }
             "revoke" => {
                 let mut devices = self.0.devices.lock().unwrap();
                 let next: Vec<_> = devices.iter().filter(|d| d.id != id).cloned().collect();
                 self.save(&next)?;
+                // Authorization registers the connection under this same lock.
+                // Abort the HTTP transport, including a stalled response body.
+                if let Some(d) = devices.iter().find(|d| d.id == id) {
+                    for conn in d.connections.iter().filter_map(|w| w.upgrade()) {
+                        conn.notify_one();
+                    }
+                }
                 *devices = next;
-                self.0.unlock.lock().unwrap().remove(id);
+                if let Some(u) = self.0.unlock.lock().unwrap().remove(id) {
+                    u.access.set_unlocked(false);
+                }
+                self.0.deliveries.lock().unwrap().remove(id);
             }
             _ => return Err("无效操作".into()),
         }
@@ -340,8 +404,18 @@ fn router<R: Runtime>(inner: Arc<Inner<R>>) -> Router {
     let api = omni_server::media_api(Arc::new(Libraries(inner.clone())))
         .merge(
             Router::new()
+                .route(
+                    "/routes",
+                    axum::routing::get(|| async {
+                        tauri::async_runtime::spawn_blocking(crate::routes::advertised)
+                            .await
+                            .map(Json)
+                            .map_err(|_| Error::bad())
+                    }),
+                )
                 .route("/spaces", post(spaces::<R>))
                 .route("/privacy", post(privacy::<R>))
+                .route("/delivery", post(delivery::<R>))
                 .with_state(inner.clone()),
         )
         .route_layer(middleware::from_fn_with_state(
@@ -350,6 +424,7 @@ fn router<R: Runtime>(inner: Arc<Inner<R>>) -> Router {
         ));
     Router::new()
         .route("/pair/start", post(pair_start::<R>))
+        .route("/pair/cancel", post(pair_cancel::<R>))
         .route("/pair/wait", post(pair_wait::<R>))
         .with_state(inner)
         .nest("/api/v1", api)
@@ -358,6 +433,7 @@ fn router<R: Runtime>(inner: Arc<Inner<R>>) -> Router {
 
 async fn authorize<R: Runtime>(
     State(s): State<Arc<Inner<R>>>,
+    Extension(connection): Extension<Arc<tokio::sync::Notify>>,
     mut req: Request,
     next: Next,
 ) -> Response {
@@ -374,9 +450,15 @@ async fn authorize<R: Runtime>(
             s.devices
                 .lock()
                 .unwrap()
-                .iter()
+                .iter_mut()
                 .find(|d| d.hash == hash)
-                .map(|d| d.id.clone())
+                .map(|d| {
+                    let weak = Arc::downgrade(&connection);
+                    d.connections
+                        .retain(|w| w.strong_count() > 0 && !w.ptr_eq(&weak));
+                    d.connections.push(weak);
+                    d.id.clone()
+                })
         })
         .flatten();
     match device {
@@ -385,6 +467,97 @@ async fn authorize<R: Runtime>(
             next.run(req).await
         }
         None => Error::denied().into_response(),
+    }
+}
+
+// One immutable, session-scoped copy per device. A filename is display
+// metadata only. Clients can never specify a path or another device ID.
+struct Offer {
+    info: Value,
+    file: tempfile::NamedTempFile,
+}
+impl Offer {
+    fn new(path: &std::path::Path) -> Result<Self, String> {
+        use std::io::Read;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("文件名无效")?;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file())
+            || !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("omnicatalog" | "stcatalog" | "omnimedia")
+            )
+        {
+            return Err("请选择普通的媒体数据包文件".into());
+        }
+        let mut file = tempfile::NamedTempFile::new().map_err(|_| "无法暂存数据包")?;
+        let source = fs::File::open(path).map_err(|_| "无法读取数据包")?;
+        // lazy: 2 GiB per delivery, use chunked volumes for larger catalogs.
+        let bytes = std::io::copy(&mut source.take((2 << 30) + 1), &mut file)
+            .map_err(|_| "无法复制数据包")?;
+        if bytes > 2 << 30 {
+            return Err("数据包超过 2 GiB".into());
+        }
+        let mut info = if path.extension().is_some_and(|v| v == "omnimedia") {
+            let mut info =
+                omni_core::media::bundle::inspect(file.path()).map_err(|e| e.to_string())?;
+            info["format"] = json!("omnimedia");
+            info
+        } else {
+            json!({"works":omni_core::inspect_catalog(file.path()).map_err(|e|e.to_string())?})
+        };
+        info["id"] = json!(random_hex::<16>()?);
+        info["name"] = json!(name);
+        info["bytes"] = json!(bytes);
+        info["sha"] = json!(omni_core::checksum(file.path()).map_err(|e| e.to_string())?);
+        Ok(Self { file, info })
+    }
+}
+
+async fn delivery<R: Runtime>(
+    State(s): State<Arc<Inner<R>>>,
+    Extension(who): Extension<Caller>,
+    Json(a): Json<Value>,
+) -> omni_server::Result<Response> {
+    if a["action"] == "original" {
+        let state = s.clone();
+        let file = tauri::async_runtime::spawn_blocking(move || {
+            let source = a["source"].as_str()?;
+            let sha = a["sha"].as_str()?;
+            let places = state.app.state::<Locations>().shared_places().ok()?;
+            places.into_iter().find_map(|(_, _, rt)| {
+                omni_core::media::bundle::original(&rt, source, sha)
+                    .ok()
+                    .flatten()
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(Error::denied)?;
+        if s.access(&who.0).is_none() {
+            return Err(Error::denied());
+        }
+        return omni_server::file_response(file, None);
+    }
+    let mut offers = s.deliveries.lock().unwrap();
+    let offer = offers.get(&who.0);
+    if a["action"] == "list" {
+        return Ok(Json(offer.map(|o| o.info.clone())).into_response());
+    }
+    let offer = offer
+        .filter(|o| o.info["id"] == a["id"])
+        .ok_or_else(Error::denied)?;
+    match a["action"].as_str() {
+        Some("file") => {
+            omni_server::file_response(offer.file.reopen().map_err(|_| Error::bad())?, None)
+        }
+        Some("done" | "decline") => {
+            offers.remove(&who.0);
+            Ok(Json(Value::Null).into_response())
+        }
+        _ => Err(Error::bad()),
     }
 }
 
@@ -516,6 +689,44 @@ async fn pair_start<R: Runtime>(
     );
     Ok(Json(json!({"request":id,"nonce":mine})))
 }
+async fn pair_cancel<R: Runtime>(State(s): State<Arc<Inner<R>>>, Json(a): Json<Value>) -> Response {
+    let (Some(id), Some(nonce)) = (a["request"].as_str(), a["nonce"].as_str()) else {
+        return Error::bad().into_response();
+    };
+    // Approval may have won the race, or /wait may already have collected
+    // its reply. Only the originating attempt can cancel that new grant.
+    let removed = {
+        let mut pending = s.pending.lock().unwrap();
+        let before = pending.len();
+        pending.retain(|p| p.id != id || p.nonce != nonce);
+        pending.len() != before
+    };
+    if removed {
+        let _ = s.app.emit("share-pair-cancelled", id);
+    }
+    let device = s
+        .devices
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|d| {
+            d.issued
+                .as_ref()
+                .is_some_and(|(r, n, t)| r == id && n == nonce && *t > Instant::now())
+        })
+        .map(|d| d.id.clone());
+    if let Some(device) = device {
+        if Share(s)
+            .run(json!({"action":"revoke","id":device}))
+            .await
+            .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn pair_wait<R: Runtime>(State(s): State<Arc<Inner<R>>>, Json(a): Json<Value>) -> Response {
     let (id, nonce) = (
         a["request"].as_str().unwrap_or_default().to_owned(),
@@ -554,7 +765,14 @@ async fn pair_wait<R: Runtime>(State(s): State<Arc<Inner<R>>>, Json(a): Json<Val
 
 #[tauri::command]
 pub async fn share(state: tauri::State<'_, Share>, req: Value) -> Result<Value, String> {
-    state.run(req).await
+    let mut status = state.run(req).await?;
+    if status["running"].is_number() {
+        status["hosts"] = tauri::async_runtime::spawn_blocking(crate::routes::advertised)
+            .await
+            .map_err(|_| "无法读取设备地址")?["hosts"]
+            .take();
+    }
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -659,6 +877,101 @@ mod tests {
                 .json(&body)
                 .send()
         };
+        // Upgrade a pre-Tailscale record through the authenticated endpoint.
+        use crate::routes::{self, Pairing};
+        let mut old: Pairing = serde_json::from_value(
+            json!({"host":"localhost","port":port,"name":"Old Mac","fingerprint":share.0.fingerprint,"cert":cert,"token":token}),
+        )?;
+        assert!(old.tails.is_empty());
+        let client = routes::pinned(&old.cert)?;
+        let lan_url = old.probe(&client)?;
+        assert_eq!(lan_url, base);
+        assert_eq!(
+            client.get(format!("{base}/api/v1/routes")).send()?.status(),
+            401
+        );
+        old.learn(&client, &lan_url);
+        let restored: Pairing = serde_json::from_value(serde_json::to_value(&old)?)?;
+        assert!(
+            restored.cert == cert
+                && restored.token == token
+                && restored.fingerprint == share.0.fingerprint
+        );
+        if std::env::var_os("OMNI_TS_TEST").is_some() {
+            let mut remote = restored.clone();
+            // Same authenticated server, deliberately unreachable primary address.
+            remote.host = "offline.invalid".into();
+            let ts = remote
+                .tails
+                .iter()
+                .find(|v| v.starts_with("100."))
+                .ok_or("需要 Tailscale IPv4")?
+                .clone();
+            let ts_origin = routes::base(&ts, port);
+            assert_eq!(remote.probe(&client)?, ts_origin);
+            let bridge = crate::remote::Remote::default();
+            bridge.install(
+                ts_origin.clone(),
+                remote.token.clone(),
+                client.clone(),
+                remote.routes(),
+            )?;
+            assert_eq!(bridge.run("paired_status", json!({}))?, true);
+            let list = bridge.run(
+                "spaces",
+                json!({"address":ts_origin,"call":{"action":"list"}}),
+            )?;
+            assert_eq!(list[0]["id"], "primary");
+            let dest = dir.path().join("route-test.flac");
+            bridge.run("download",json!({"address":ts_origin,"call":{"op":"media","args":{"id":regular}},"local":dest}))?;
+            assert_eq!(fs::read(dest)?, b"fLaC-synthetic");
+            let audio = bridge.snapshot(&ts_origin)?.audio(
+                tauri::http::Request::builder()
+                    .uri(format!("/remote-{regular}-{}", b"fLaC-synthetic".len()))
+                    .header("Range", "bytes=0-3")
+                    .body(vec![])?,
+            )?;
+            assert_eq!(audio.body(), b"fLaC");
+            println!("PASS real Tailscale IPv4 fallback, saved certificate and original token");
+        }
+        // Cancellation both before approval and after a late grant. The
+        // original device must keep its authorization in either order.
+        for stage in ["waiting", "approved", "collected"] {
+            let approved = stage != "waiting";
+            let nonce = "a".repeat(32);
+            let started: Value = pinned
+                .post(format!("{base}/pair/start"))
+                .json(&json!({"name":"cancel-test","nonce":nonce}))
+                .send()?
+                .json()?;
+            let id = &started["request"];
+            if approved {
+                block(share.run(json!({"action":"approve","id":id})))?;
+                assert_eq!(share.status()["devices"].as_array().unwrap().len(), 2);
+            }
+            if stage == "collected" {
+                let grant = pinned
+                    .post(format!("{base}/pair/wait"))
+                    .json(&json!({"request":id,"nonce":nonce}))
+                    .send()?;
+                assert_eq!(grant.status(), 200);
+            }
+            let cancel = |secret: &str| {
+                pinned
+                    .post(format!("{base}/pair/cancel"))
+                    .json(&json!({"request":id,"nonce":secret}))
+                    .send()
+            };
+            assert_eq!(cancel("wrong")?.status(), 204);
+            assert_eq!(
+                share.status()["devices"].as_array().unwrap().len(),
+                if approved { 2 } else { 1 }
+            );
+            assert_eq!(cancel(&nonce)?.status(), 204);
+            assert_eq!(cancel(&nonce)?.status(), 204);
+            assert_eq!(share.status()["devices"].as_array().unwrap().len(), 1);
+            assert!(block(share.run(json!({"action":"approve","id":id}))).is_err());
+        }
         let spaces: Value = call("spaces", json!({"action":"list"}))?.json()?;
         assert_eq!(spaces[0]["id"], "primary");
         let names = |v: Value| v.as_array().map_or(0, |a| a.len());
@@ -706,7 +1019,129 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
+        // Paired packages use the actual device endpoint. A transferred zip
+        // cannot provide an arbitrary peer or a path on the Mac.
+        let cinema = primary.request(
+            "libraries",
+            json!({"action":"create","name":"试映","kind":"movie"}),
+        )?;
+        let video = dir.path().canonicalize()?.join("试映.mkv");
+        let video_bytes = b"\x1aE\xdf\xa3sample";
+        fs::write(&video, video_bytes)?;
+        primary.request(
+            "media_add",
+            json!({"title":"夜航","shelf":cinema["id"],"path":video}),
+        )?;
+        let bundle = dir.path().canonicalize()?.join("试映.omnimedia");
+        primary.request(
+            "media_bundle",
+            json!({"action":"export","shelves":[cinema["id"]],"path":bundle}),
+        )?;
+        share.queue(&device, Offer::new(&bundle)?)?;
+        let offer = call("delivery", json!({"action":"list"}))?.json::<Value>()?;
+        assert_eq!(offer["format"], "omnimedia");
+        let received = dir.path().canonicalize()?.join("接收.omnimedia");
+        fs::write(
+            &received,
+            call("delivery", json!({"action":"file","id":offer["id"]}))?.bytes()?,
+        )?;
+        assert_eq!(omni_core::checksum(&received)?, offer["sha"]);
+        let dst = omni_core::Runtime::new(dir.path().join("device"), dir.path().join("legacy"))?;
+        let paired =
+            |args: &Value| omni_core::media::bundle::paired(&dst, args, &share.0.fingerprint);
+        let plan = paired(&json!({"action":"preview","path":received}))?;
+        assert_eq!(plan["shelves"][0]["added"], 1);
+        let install = json!({"action":"install","path":received,"stamp":plan["stamp"]});
+        assert!(dst.request("media_bundle", install.clone()).is_err());
+        paired(&install)?;
+        assert!(call("delivery", json!({"action":"done","id":offer["id"]}))?
+            .status()
+            .is_success());
+        let data = dst.request("libraries", json!({"action":"browse","kind":"movie"}))?;
+        let work = &data["items"][0];
+        let hash = sha256(video_bytes);
+        let request =
+            omni_core::media::bundle::request_original(&dst, work["id"].as_str().unwrap(), &hash)?;
+        assert_eq!(request["peer"], share.0.fingerprint);
+        let fetch = || {
+            call(
+                "delivery",
+                json!({"action":"original","source":request["source"],"sha":hash}),
+            )
+        };
+        assert_eq!(fetch()?.bytes()?.as_ref(), video_bytes);
+        primary.access.set_unlocked(true);
+        primary.request(
+            "libraries",
+            json!({"action":"visibility","id":cinema["id"],"hidden":true}),
+        )?;
+        assert_eq!(fetch()?.status(), 401);
+        assert_eq!(old.probe(&client)?, base);
+        primary.request(
+            "libraries",
+            json!({"action":"visibility","id":cinema["id"],"hidden":false}),
+        )?;
+        primary.access.set_unlocked(false);
+        let path = dir.path().join("测试 书目.omnicatalog");
+        fs::write(&path, b"bad data")?;
+        assert!(Offer::new(&path).is_err());
+        let package = include_bytes!("../../tests/fixtures/test.stcatalog");
+        fs::write(&path, package)?;
+        share.queue(&device, Offer::new(&path)?)?;
+        assert!(share.queue(&device, Offer::new(&path)?).is_err());
+        fs::remove_file(&path)?;
+        let info = call("delivery", json!({"action":"list"}))?.json::<Value>()?;
+        let id = &info["id"];
+        assert_eq!(info["sha"], sha256(package));
+        assert_eq!(
+            call("delivery", json!({"action":"file","id":"wrong"}))?.status(),
+            401
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                call("delivery", json!({"action":"file","id":id}))?
+                    .bytes()?
+                    .as_ref(),
+                package
+            );
+        }
+        assert!(call("delivery", json!({"action":"done","id":id}))?
+            .status()
+            .is_success());
+        assert!(call("delivery", json!({"action":"list"}))?
+            .json::<Value>()?
+            .is_null());
+        fs::write(&path, package)?;
+        share.queue(&device, Offer::new(&path)?)?;
+        assert!(!call("delivery", json!({"action":"done","id":id}))?
+            .status()
+            .is_success());
+        // Leave a real response backpressured across revocation. A new request
+        // returning 401 alone does not demonstrate cancellation of this stream.
+        let big = dir.path().canonicalize()?.join("in-flight.flac");
+        fs::write(&big, b"fLaC")?;
+        const BYTES: u64 = 32 << 20;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&big)?
+            .set_len(BYTES)?;
+        let asset = primary.request(
+            "media_add",
+            json!({"shelf":audio["id"],"path":big,"title":"in-flight"}),
+        )?;
+        let mut active = download(asset["asset"].as_str().unwrap())?;
+        assert_eq!(active.content_length(), Some(BYTES));
+        let mut head = [0; 4];
+        std::io::Read::read_exact(&mut active, &mut head)?;
+        assert_eq!(&head, b"fLaC");
         block(share.run(json!({"action":"revoke","id":device})))?;
+        assert!(
+            std::io::copy(&mut active, &mut std::io::sink()).is_err(),
+            "撤销后不应继续完整传输"
+        );
+        assert!(share.0.deliveries.lock().unwrap().is_empty());
+        assert_eq!(fetch()?.status(), 401);
+        assert_eq!(old.probe(&client).unwrap_err(), routes::REVOKED);
         assert_eq!(call("spaces", json!({"action":"list"}))?.status(), 401);
         block(share.run(json!({"action":"disable"})))?;
         // Restarted, the share comes back on the same port.

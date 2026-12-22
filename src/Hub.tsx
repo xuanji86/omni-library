@@ -1,3 +1,4 @@
+import { FilmPackages } from './FilmPackages'
 import { ToolbarSearch } from './ToolbarSearch'
 import { PlaybackSlot, useTransport } from './Playback'
 import { MediaManager, type Manager } from './MediaManager'
@@ -71,6 +72,9 @@ export type Shelf = {
   seq?: number
   paused?: boolean
   online?: boolean
+  pairedCatalog?: boolean
+  catalog?: boolean
+  rollback?: boolean
 }
 export type Asset = {
   preferred?: boolean
@@ -101,6 +105,8 @@ export type Item = {
   season?: number
   number?: number
   cover?: string
+  catalogVersions?: Pick<Asset, 'label' | 'ext' | 'bytes' | 'sha'>[]
+  sourceMissing?: boolean
   matches?: { id: string; library: string }[]
   assets: Asset[]
   star: boolean
@@ -273,7 +279,7 @@ function Wall({
                       aria-expanded={selected === idOf(w)}
                       onClick={() => choose(w)}
                       onContextMenu={(e) => {
-                        if (!secret && !['book', 'index'].includes(shelf.kind)) {
+                        if (!secret && !shelf.catalog && !['book', 'index'].includes(shelf.kind)) {
                           e.preventDefault()
                           menu(shelf, w)
                         }
@@ -299,11 +305,13 @@ function Wall({
                         <small>
                           {secret
                             ? w.privateFile.ext.toUpperCase() + ' · ' + size(w.privateFile.bytes)
-                            : shelf.kind === 'audiobook'
-                              ? [new Set(w.assets.map((a) => a.chapter)).size + ' ' + t('章节'), w.creator]
-                                  .filter(Boolean)
-                                  .join(' · ')
-                              : [w.creator, w.year].filter(Boolean).join(' · ') || shelf.name}
+                            : shelf.catalog
+                              ? (w.sourceMissing ? '来源已移除' : '仅目录') + (w.year ? ' · ' + w.year : '')
+                              : shelf.kind === 'audiobook'
+                                ? [new Set(w.assets.map((a) => a.chapter)).size + ' ' + t('章节'), w.creator]
+                                    .filter(Boolean)
+                                    .join(' · ')
+                                : [w.creator, w.year].filter(Boolean).join(' · ') || shelf.name}
                         </small>
                       </span>
                     </button>
@@ -440,6 +448,7 @@ export type HubView = {
 }
 export function Hub({
   place,
+  paired,
   category,
   back,
   openBook,
@@ -447,6 +456,7 @@ export function Hub({
   view,
 }: {
   place: string
+  paired?: boolean
   category: Kind | ''
   back: () => void
   openBook: (route: BookRoute) => void
@@ -487,7 +497,8 @@ export function Hub({
   const current =
     shelves.get(shelf) ??
     (scopedShelves.length === 1 && !favorites && category !== 'index' ? scopedShelves[0] : undefined)
-  const media = current && current.kind !== 'book' && current.kind !== 'index'
+  const [packages, showPackages] = useState(false)
+  const media = current && !current.catalog && current.kind !== 'book' && current.kind !== 'index'
   const [films, pickFilms] = useState<FilmSelection>(view.films || {})
   const filtering = Object.keys(films).length > 0
   const filmPage = ['movie', 'episode'].includes(current?.kind || kind)
@@ -576,6 +587,15 @@ export function Hub({
   const sequence = useRef(0)
   const local = macPlayer && !remote
   const [autoVideo, auto] = useState('')
+  const matches = useMemo(() => {
+    if (!work?.catalogVersions?.length) return []
+    const hashes = new Set(work.catalogVersions.map((v) => v.sha))
+    return data.items.flatMap((w) => {
+      const shelf = shelves.get(w.library)
+      if (w.archived || !shelf || shelf.hidden || shelf.kind !== lib?.kind) return []
+      return w.assets.filter((f) => hashes.has(f.sha)).map((file) => ({ w, file, name: shelf.name }))
+    })
+  }, [data.items, work, shelves, lib])
   const [manager, panel] = useState<Manager>()
   useLayoutEffect(() => {
     if (!unlocked) panel(undefined)
@@ -1269,6 +1289,15 @@ export function Hub({
             </button>
           )}
           <span className="grow" />
+          {desktop &&
+            !remote &&
+            !inPrivate &&
+            !paired &&
+            (!category || category === 'movie' || category === 'episode') && (
+              <button disabled={busy} onClick={() => showPackages(true)}>
+                影视数据包
+              </button>
+            )}
           {media && current && (
             <button disabled={busy} onClick={() => panel({ shelf: current })}>
               <Settings2 />
@@ -1298,7 +1327,7 @@ export function Hub({
                 {t('制作索引')}
               </button>
               <button onClick={() => openBook({ id: current.id, name: current.name })}>
-                {t('进入书库')}
+                {t('进入媒体库')}
                 <ChevronRight />
               </button>
             </>
@@ -1444,7 +1473,7 @@ export function Hub({
                     inPrivate
                       ? '导入后，文件与个人记录会加密保存在这台 Mac 上。'
                       : current?.kind === 'book'
-                        ? '进入书库导入书目包、EPUB 或 PDF。'
+                        ? '进入媒体库导入书目包、EPUB 或 PDF。'
                         : current?.kind === 'index'
                           ? '此订阅当前没有条目。'
                           : media
@@ -1534,9 +1563,65 @@ export function Hub({
               </button>
             </div>
           </div>
-          {lib.kind === 'book' ? (
+          {lib.catalog ? (
+            <>
+              <section className="group">
+                <h3>{work.sourceMissing ? '来源已移除 · 保留本机目录' : '仅目录'}</h3>
+                <p>数据包不含视频原件。</p>
+                {work.catalogVersions?.map((v) => (
+                  <p key={v.sha}>
+                    {v.label || v.ext.toUpperCase()} · {size(v.bytes)} · {v.sha.slice(0, 12)}
+                    {ios && !remote && lib.pairedCatalog && !work.sourceMissing && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            report('正在从 Mac 获取原件…')
+                            try {
+                              await invoke('nearby', {
+                                req: { action: 'original', location, work: work.id, sha: v.sha },
+                              })
+                            } finally {
+                              report('')
+                            }
+                          })
+                        }
+                      >
+                        从 Mac 保存原件
+                      </button>
+                    )}
+                  </p>
+                ))}
+                {matches.map(({ w, file, name }) => (
+                  <button
+                    className="mh-track"
+                    key={file.id}
+                    onClick={() => {
+                      reset(w.library)
+                      choose(w)
+                      version(file.id)
+                    }}
+                  >
+                    打开相同文件 · {name} · {file.label || file.ext.toUpperCase()} ›
+                  </button>
+                ))}
+                <button onClick={() => start('edit')}>
+                  <Pencil />
+                  {t('编辑信息')}
+                </button>
+              </section>
+              {!!work.tags?.length && <p>{work.tags.join(' · ')}</p>}
+              {work.details && (
+                <MovieDetails
+                  actor={(name) => person({ actor: name, origin: work })}
+                  details={work.details}
+                  t={t}
+                />
+              )}
+            </>
+          ) : lib.kind === 'book' ? (
             <button className="primary" onClick={() => enter(work)}>
-              {t('在书库中查看')}
+              {t('在媒体库中查看')}
               <ChevronRight />
             </button>
           ) : lib.kind === 'index' ? (
@@ -1882,6 +1967,19 @@ export function Hub({
           <MovieBatch {...batch} t={t} reload={reload} close={() => showBatch(undefined)} />
         </Suspense>
       )}
+      {packages && (
+        <FilmPackages
+          shelves={data.libraries}
+          current={current}
+          close={() => showPackages(false)}
+          done={async (message) => {
+            await reload()
+            select('')
+            showPackages(false)
+            report(message)
+          }}
+        />
+      )}
       {manager && (
         <MediaManager
           state={manager}
@@ -1965,7 +2063,7 @@ export function Hub({
                 <p>
                   {t(
                     newKind === 'book'
-                      ? '新书库独立保存书目、收藏、阅读状态与下载配置。'
+                      ? '新媒体库独立保存书目、收藏、阅读状态与下载配置。'
                       : '同一库可整理多个系列或专辑，每部作品可保存多个文件版本。',
                   )}
                 </p>

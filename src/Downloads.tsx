@@ -1,4 +1,4 @@
-import { remote } from './connection'
+import { ios, remote } from './connection'
 import { translator } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownCircle, Check, Folder, Trash2 } from 'lucide-react'
@@ -20,7 +20,7 @@ type DownloadProps = PanelProps & {
 }
 
 function stateText(job: Job) {
-  if (ready(job)) return job.saved ? '已保存' : '待保存'
+  if (ready(job)) return job.saved ? '已保存' : ios ? '可保存到设备' : '待保存'
   if (job.status.state === 'review' && live(job)) return '请选择备用版本'
   return (
     job.status.error ||
@@ -131,7 +131,10 @@ export function Downloads(props: DownloadProps) {
           )
         )
           throw Error(t('下载记录格式无效，未覆盖历史文件。'))
-        commit(restartHistory(items), false)
+        commit(
+          restartHistory(ios ? items.map((job) => ({ ...job, needsSave: false, saved: undefined })) : items),
+          false,
+        )
         setLoaded(true)
       })
       .catch((e) => {
@@ -193,7 +196,7 @@ export function Downloads(props: DownloadProps) {
       editionCode,
       zDirect: !!ticket,
       created: Date.now(),
-      needsSave: !remote,
+      needsSave: !remote && !ios,
       needsImport: autoCollect,
       status: { state: 'starting' },
     }
@@ -318,8 +321,14 @@ export function Downloads(props: DownloadProps) {
               ? { directory: data.settings.directory }
               : {}
           const saved = await api<{ path: string }>('save_download', { token: id, ...destination })
-          update(id, { saved: remote ? undefined : saved.path, needsSave: false, saveError: undefined })
+          if (ios) notify(t('已保存到设备'))
+          update(id, {
+            saved: remote || ios ? undefined : saved.path,
+            needsSave: false,
+            saveError: undefined,
+          })
         } catch (e) {
+          if (ios && String(e) === '已取消保存') return
           update(id, { saveError: String(e), needsSave: false })
           notify(t('保存失败：') + e)
         }

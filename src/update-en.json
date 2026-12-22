@@ -7,7 +7,7 @@
   "查看更新": "Review update",
   "仅对此设备生效。确认后才会下载更新。": "Applies to this device. Downloads require your approval.",
   "正在下载并验证更新，请不要退出应用…": "Downloading and verifying the update. Keep the app open…",
-  "确认后将从 GitHub 下载更新，验证签名后安装并重启。远程书库需要重新连接。": "Download the update from GitHub, verify its signature, install it and restart? Reconnect to your server after restarting.",
+  "确认后将从 GitHub 下载更新，验证签名后安装并重启。远程媒体库需要重新连接。": "Download the update from GitHub, verify its signature, install it and restart? Reconnect to your server after restarting.",
   "稍后提醒": "Remind me later",
   "下载并安装": "Download and install",
   "更新状态已变更，请重新检查": "Check for updates again.",

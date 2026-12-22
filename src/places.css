@@ -322,3 +322,43 @@
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
 }
+.catalog-inbox {
+  position: fixed;
+  z-index: 15;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(420px, 90vw);
+  display: grid;
+  gap: 6px;
+}
+.catalog-inbox button {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  box-shadow: 0 3px 16px #0003;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.share-settings {
+  overflow-wrap: anywhere;
+}
+html.ios .share-settings select {
+  min-height: 44px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.device-head {
+  margin-bottom: 14px;
+}
+.device-head h2 {
+  margin: 0;
+}
+.tail-address {
+  display: grid;
+  gap: 6px;
+}
+.tail-address code {
+  user-select: text;
+  overflow-wrap: anywhere;
+}

@@ -196,7 +196,7 @@ pub fn confined(home: &Path, key: &str) -> Result<PathBuf> {
     }
     let path = home.join(key).canonicalize()?;
     if !path.starts_with(home.canonicalize()?) {
-        return Err("文件超出书库范围".into());
+        return Err("文件超出媒体库范围".into());
     }
     Ok(path)
 }

@@ -70,7 +70,7 @@ impl Target {
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .optional()?
-                    .ok_or("书库中没有此文件")?;
+                    .ok_or("媒体库中没有此文件")?;
                 (id, None, ext, Some(size), Some(md.to_owned()))
             }
         };

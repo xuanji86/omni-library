@@ -172,7 +172,7 @@ impl Downloads {
                 .query_row("select w.书名,f.格式,f.大小 from files f join works w using(work_id)
                     where md5=?1 and coalesce(f.损坏,'')!='Y' and coalesce(f.下架,'') not in ('no','del') and f.大小>0",
                     [&md5],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?)))
-                .optional()?.ok_or("书库中没有此文件或该版本不可下载")?;
+                .optional()?.ok_or("媒体库中没有此文件或该版本不可下载")?;
             require(DOWNLOAD_FORMATS.contains(&ext.as_str()), "该版本不可下载")?;
             let name = filename(&title, &md5, &ext);
             let store = self.store.clone();
@@ -590,11 +590,11 @@ fn copy_verified(
             break;
         }
         written += n as u64;
-        require(written <= size, "文件大小与书库不一致")?;
+        require(written <= size, "文件大小与媒体库不一致")?;
         out.write_all(&buf[..n])?;
         sha.update(&buf[..n]);
     }
-    require(size > 0 && written == size, "文件大小与书库不一致")?;
+    require(size > 0 && written == size, "文件大小与媒体库不一致")?;
     out.as_file().sync_all()?;
     Ok(crate::hex_digest(sha.finalize()))
 }

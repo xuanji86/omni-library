@@ -522,6 +522,10 @@ async fn download(Extension(s): Extension<Shared>, Json(c): Json<Call>) -> Resul
         Ok((fs::File::open(path).map_err(|_| fail())?, Some(dir)))
     })
     .await?;
+    file_response(file, temp)
+}
+
+pub fn file_response(file: fs::File, temp: Option<tempfile::TempDir>) -> Result<Response> {
     let bytes = file.metadata().map_err(|_| fail())?.len();
     let stream = ReaderStream::with_capacity(tokio::fs::File::from_std(file), 128 * 1024);
     // Keep temporary exports alive until the last read, including on Windows.

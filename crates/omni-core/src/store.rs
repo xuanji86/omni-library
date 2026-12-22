@@ -350,7 +350,7 @@ pub fn publish(books: &Path, staged: &Path) -> Result<()> {
     let previous = fs::read(&export)?;
     require(
         export_hash(&tx)? == hash(&previous),
-        "本机索引已变化，请重新打开书库",
+        "本机索引已变化，请重新打开媒体库",
     )?;
     write_rows(&tx, &serde_json::from_slice(&raw)?, &hash(&raw))?;
     fs::rename(staged, export)?;

@@ -3,6 +3,8 @@ mod audio;
 mod bonjour;
 #[cfg(target_os = "macos")]
 mod cinema;
+#[cfg(any(target_os = "ios", test))]
+mod export;
 #[cfg(target_os = "macos")]
 mod lan;
 #[cfg(target_os = "ios")]
@@ -15,6 +17,7 @@ mod playback;
 #[cfg(target_os = "macos")]
 mod plugin;
 mod remote;
+mod routes;
 #[cfg(desktop)]
 mod updates;
 #[cfg(target_os = "macos")]
@@ -41,6 +44,14 @@ async fn server(
     req: Value,
 ) -> std::result::Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "ios")]
+        let (req, export) = {
+            let mut req = req;
+            let export = (kind == "download")
+                .then(|| export::Export::stage(&mut req["local"]))
+                .transpose()?;
+            (req, export)
+        };
         if kind == "download" {
             app.state::<Locations>()
                 .primary
@@ -55,7 +66,12 @@ async fn server(
                 now_playing::clear();
             });
         }
-        app.state::<remote::Remote>().run(&kind, req)
+        let result = app.state::<remote::Remote>().run(&kind, req)?;
+        #[cfg(target_os = "ios")]
+        if let Some(export) = export {
+            export.present(&app)?;
+        }
+        Ok(result)
     })
     .await
     .map_err(|_| "连接任务中断".to_owned())?
@@ -85,6 +101,7 @@ async fn library(
     op: String,
     mut args: Value,
 ) -> std::result::Result<Value, String> {
+    #[cfg(not(target_os = "ios"))]
     if op == "save_download"
         && args.is_object()
         && !args["path"].is_string()
@@ -104,6 +121,15 @@ async fn library(
             .map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
         let _gate = paired::SNAPSHOT.read().map_err(|_| "备份状态错误")?;
+        #[cfg(target_os = "ios")]
+        let export = match op.as_str() {
+            "preferences_export" | "save_download" => true,
+            "catalog" | "mirrors" | "media_bundle" => args["action"] == "export",
+            "index" => args["action"] == "publish",
+            _ => false,
+        }
+        .then(|| export::Export::stage(&mut args["path"]))
+        .transpose()?;
         let progress = op == "media" && args["action"] == "progress";
         let value = rt.request(&op, args).map_err(|e| e.to_string())?;
         if progress {
@@ -112,6 +138,10 @@ async fn library(
             all.resolve(&location)
         }
         .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "ios")]
+        if let Some(export) = export {
+            export.present(&app)?;
+        }
         Ok(value)
     })
     .await
@@ -292,7 +322,7 @@ pub fn run() {
         }))
         .menu(|app| {
             let menu = tauri::menu::Menu::default(app)?;
-            let sub = tauri::menu::SubmenuBuilder::new(app, "书库")
+            let sub = tauri::menu::SubmenuBuilder::new(app, "媒体库")
                 .text("omni.import", "导入图书…")
                 .text("omni.folder", "导入文件夹…")
                 .text("omni.manual", "手动导入…")
@@ -300,12 +330,12 @@ pub fn run() {
                 .separator()
                 .text("omni.catalog", "书目数据包…")
                 .text("omni.database", "数据库管理…")
-                .text("omni.trash", "书库回收站")
+                .text("omni.trash", "媒体库回收站")
                 .separator()
                 .text("omni.jobs", "下载中心")
                 .text("omni.sources", "管理下载源…")
                 .text("omni.zlibrary", "Z-Library 设置…")
-                .text("omni.settings", "书库设置…")
+                .text("omni.settings", "媒体库设置…")
                 .build()?;
             menu.append(&sub)?;
             Ok(menu)
@@ -480,7 +510,7 @@ mod integration {
     #[test]
     fn portable_library_path() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let home = tmp.path().join("测试 书库");
+        let home = tmp.path().join("测试 媒体库");
         let legacy = tmp.path().join("old");
         let source = tmp.path().join("中文 版本.epub");
         let bytes = include_bytes!("../../tests/fixtures/example.epub");

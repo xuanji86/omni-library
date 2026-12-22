@@ -44,10 +44,10 @@ const allowed = [
   /^(?:\.gitattributes|\.gitignore|\.dockerignore|\.prettierrc|README(?:\.en)?\.md|Cargo\.(?:toml|lock)|rust-toolchain\.toml|package(?:-lock)?\.json|tsconfig\.json|index\.html|Dockerfile|compose\.yaml)$/,
   /^\.github\/workflows\/build\.yml$/,
   /^src\/[\w-]+\.(?:tsx?|css|test\.mjs)$|^src\/(?:[\w-]+-)?en\.json$/,
-  /^src-tauri\/(?:src\/\w+\.rs|src\/surface\.m|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
+  /^src-tauri\/(?:src\/\w+\.rs|src\/(?:surface|export)\.m|build\.rs|Cargo\.toml|tauri\.conf\.json|icons\/(?:32x32\.png|128x128(?:@2x)?\.png|icon\.icns|icon\.ico))$/,
   /^crates\/omni-(?:core|server)\/(?:Cargo\.toml|examples\/backend_driver\.rs|src\/(?:\w+\/)*\w+\.rs)$/,
   /^scripts\/(?:(?:check|build)\.sh|(?:(?:check|package)-release|sign-updates)\.mjs)$/,
-  /^tests\/(?:(?:ui|web|desktop|media)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
+  /^tests\/(?:(?:ui|web|desktop|media|film-packages)\.mjs|fixtures\/(?:\.gitignore|README\.md))$/,
 ]
 const entries = git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)
 for (const entry of entries) {

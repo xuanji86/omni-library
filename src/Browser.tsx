@@ -678,7 +678,7 @@ export function Browser(p: Props) {
         </>
       ) : (
         <>
-          <h2>{t('书库为空')}</h2>
+          <h2>{t('媒体库为空')}</h2>
           <p>
             {t(
               ios
@@ -731,8 +731,8 @@ export function Browser(p: Props) {
         />
         <button
           className="ob-conn"
-          title={t('书库连接')}
-          aria-label={t('书库连接')}
+          title={t('媒体库连接')}
+          aria-label={t('媒体库连接')}
           onClick={() => display('connection')}
         >
           <ServerIcon />
@@ -745,7 +745,7 @@ export function Browser(p: Props) {
           </button>
         )}
         {remote && !iphone && (
-          <button title={t('刷新书库')} aria-label={t('刷新书库')} onClick={() => display('refresh')}>
+          <button title={t('刷新媒体库')} aria-label={t('刷新媒体库')} onClick={() => display('refresh')}>
             <RefreshIcon />
           </button>
         )}
@@ -802,7 +802,7 @@ export function Browser(p: Props) {
             {menu === 'manage' && (
               <div className="ob-menu">
                 {bookNavigation}
-                <button onClick={() => display('hub')}>{t('管理书库与索引…')}</button>
+                <button onClick={() => display('hub')}>{t('管理媒体库与索引…')}</button>
                 <button onClick={() => display('manual')}>{t('手动导入…')}</button>
                 {!ios && <button onClick={() => display('folder')}>{t('导入文件夹…')}</button>}
                 <button disabled={!result.rows.length} onClick={() => display('batch')}>
@@ -832,8 +832,8 @@ export function Browser(p: Props) {
             {p.active > 0 && <sup>{p.active}</sup>}
           </button>
           <button
-            title={t('书库设置') + ' ' + key + ','}
-            aria-label={t('书库设置')}
+            title={t('媒体库设置') + ' ' + key + ','}
+            aria-label={t('媒体库设置')}
             onClick={() => display('settings')}
           >
             <Settings />
@@ -868,7 +868,7 @@ export function Browser(p: Props) {
                       {remote && (
                         <button onClick={() => display('refresh')}>
                           <RefreshIcon />
-                          {t('刷新书库')}
+                          {t('刷新媒体库')}
                         </button>
                       )}
                       <hr />
@@ -899,11 +899,11 @@ export function Browser(p: Props) {
                   </button>
                   <button onClick={() => display('connection')}>
                     <span />
-                    {t('书库连接')}
+                    {t('媒体库连接')}
                   </button>
                   <button onClick={() => display('hub')}>
                     <span />
-                    {t('管理书库与索引…')}
+                    {t('管理媒体库与索引…')}
                   </button>
                   <button onClick={() => display('manual')}>
                     <span />
@@ -937,7 +937,7 @@ export function Browser(p: Props) {
                   </button>
                   <button onClick={() => display('settings')}>
                     <span />
-                    {t('书库设置')}
+                    {t('媒体库设置')}
                   </button>
                 </div>
               )}
@@ -969,7 +969,7 @@ export function Browser(p: Props) {
             ))}
             <button className="ob-shelf" onClick={() => display('trash')}>
               <Trash2 />
-              {t('书库回收站')}
+              {t('媒体库回收站')}
               <em>{trash.length}</em>
             </button>
             <hr />

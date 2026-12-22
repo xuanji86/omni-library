@@ -77,7 +77,7 @@ export function Preferences({
           {value && !Object.hasOwn(choices, value) && (
             <option value={value}>
               {value}
-              {t('（当前书库未找到）')}
+              {t('（当前媒体库未找到）')}
             </option>
           )}
         </select>
@@ -168,7 +168,7 @@ export function Preferences({
     if (
       changed.length &&
       !(await confirm(t('离开后会放弃尚未保存的偏好。是否继续？'), {
-        title: t('离开书库设置'),
+        title: t('离开媒体库设置'),
         kind: 'warning',
       }))
     )
@@ -187,7 +187,7 @@ export function Preferences({
     else close()
   }
   return (
-    <Modal title={t('书库设置')} close={() => void leave()}>
+    <Modal title={t('媒体库设置')} close={() => void leave()}>
       <div className="oprefs">
         <nav>
           {tabs.map(([label, Icon]) => (
@@ -221,7 +221,7 @@ export function Preferences({
                 {toggle('canon', '仅看规范书目')}
                 {toggle('cover', '仅看有封面的书')}
               </section>
-              <p>{t('启动或返回首页时应用这些筛选。点击「清除全部」可浏览整个书库。')}</p>
+              <p>{t('启动或返回首页时应用这些筛选。点击「清除全部」可浏览整个媒体库。')}</p>
             </>
           )}
           {page === '外观' && (
@@ -338,7 +338,7 @@ export function Preferences({
                 <div>
                   <HardDrive />
                   <span>{t('当前书目版本')}</span>
-                  <code>{data.active?.slice(0, 12) || t('空书库')}</code>
+                  <code>{data.active?.slice(0, 12) || t('空媒体库')}</code>
                 </div>
               </section>
               <h3>{t('MD5 元数据服务')}</h3>

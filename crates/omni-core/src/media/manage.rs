@@ -196,6 +196,10 @@ pub(super) fn manage(rt: &Runtime, a: &Value) -> Result<Value> {
         |r| r.get(0),
     )?;
     require(kind != "index" && lib != "main", "请使用主书架或订阅管理")?;
+    require(
+        cmd == "deleteShelf" || !bundle::is_catalog(&tx, lib)?,
+        "请使用影视数据包管理目录子库",
+    )?;
     let ids = if cmd == "deleteShelf" {
         strings(&tx, "SELECT id FROM works WHERE library=?", lib)?
     } else {
@@ -271,7 +275,7 @@ pub(super) fn manage(rt: &Runtime, a: &Value) -> Result<Value> {
             let dest = arg(a, "target")?;
             ensure_visible(rt, &tx, dest)?;
             require(
-                dest != lib && library_kind(&tx, dest)? == kind,
+                dest != lib && !bundle::is_catalog(&tx, dest)? && library_kind(&tx, dest)? == kind,
                 "请选择其他同类型子库",
             )?;
             tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;

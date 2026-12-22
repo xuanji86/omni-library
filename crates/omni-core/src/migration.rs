@@ -15,7 +15,7 @@ use std::{
 
 const ROOTS: [&str; 3] = ["Books", "Covers", "EditionCovers"];
 const MARKER: &str = ".legacy-import";
-const INVALID: &str = "原书库记录无效，请先在原应用中检查数据库";
+const INVALID: &str = "原媒体库记录无效，请先在原应用中检查数据库";
 const OCCUPIED: &str = "当前库已有个人记录或文件，不能覆盖";
 const UNSAFE_PATH: &str = "迁移路径不安全，请勿使用链接或目录跳转";
 
@@ -48,7 +48,7 @@ fn legacy_db(path: &Path) -> Result<Connection> {
         let side = PathBuf::from(name);
         require(
             !side.is_symlink() && (!side.try_exists()? || side.metadata()?.len() == 0),
-            "原书库有未完成的事务，请正常退出原应用",
+            "原媒体库有未完成的事务，请正常退出原应用",
         )?;
     }
     let mut uri = url::Url::from_file_path(path).map_err(|_| UNSAFE_PATH)?;
@@ -153,7 +153,7 @@ struct Snapshot {
 impl Snapshot {
     fn add(&mut self, source: &Path, path: PathBuf, expected: Option<&str>) -> Result<()> {
         inside(source, &path)?;
-        require(path.is_file(), "索引引用的文件缺失，请先检查原书库")?;
+        require(path.is_file(), "索引引用的文件缺失，请先检查原媒体库")?;
         require(expected.is_none_or(|s| hex(s, 64)), INVALID)?;
         let expected = expected.map(str::to_owned);
         if let Some(old) = self.files.insert(path, expected.clone()) {
@@ -405,7 +405,7 @@ impl Snapshot {
                 Some(hash) => paths::checksum(&dst)? == *hash,
                 None => paths::checksum(&dst)? == paths::checksum(src)?,
             };
-            require(valid, "迁移副本校验失败，未更改原书库")?;
+            require(valid, "迁移副本校验失败，未更改原媒体库")?;
         }
         if !self.covers.is_empty() {
             storage::save(&stage.join("Covers/index.json"), &json!(self.covers))?
@@ -460,7 +460,7 @@ fn snapshot(home: &Path, source: &Path, stage: Option<&Path>) -> Result<(Value, 
     let source = source.canonicalize()?;
     require(
         !home.starts_with(&source) && !source.starts_with(home),
-        "新旧书库的目录不能相同或互相包含",
+        "新旧媒体库的目录不能相同或互相包含",
     )?;
     let state = source.join("Catalog/state.json");
     let books = source.join("Books");
@@ -529,7 +529,7 @@ fn snapshot(home: &Path, source: &Path, stage: Option<&Path>) -> Result<(Value, 
     }
     require(
         before == stamps(&watched)? && read_json(&state)?["active"] == revision,
-        "原书库在迁移时变化，请退出原应用后重试",
+        "原媒体库在迁移时变化，请退出原应用后重试",
     )?;
     Ok((summary, s))
 }

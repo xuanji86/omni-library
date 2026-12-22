@@ -126,7 +126,7 @@ export function UpdatePrompt({ updates: u, locale, flush }: Info & { flush: () =
             {t(
               u.installing
                 ? '正在下载并验证更新，请不要退出应用…'
-                : '确认后将从 GitHub 下载更新，验证签名后安装并重启。远程书库需要重新连接。',
+                : '确认后将从 GitHub 下载更新，验证签名后安装并重启。远程媒体库需要重新连接。',
             )}
           </p>
           <div className="line">

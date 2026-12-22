@@ -12,6 +12,8 @@ pub mod media;
 mod migration;
 mod mirror;
 mod packages;
+pub use packages::inspect_catalog;
+pub use paths::checksum;
 mod paths;
 mod provider;
 pub mod storage;
@@ -196,7 +198,7 @@ impl Runtime {
         let legacy = legacy.canonicalize().unwrap_or(legacy);
         require(
             !home.starts_with(&legacy) && !legacy.starts_with(&home),
-            "书库位置冲突",
+            "媒体库位置冲突",
         )?;
         Ok(Self {
             root: home.clone(),
@@ -227,8 +229,8 @@ impl Runtime {
         if id == "main" {
             return Ok(None);
         }
-        require(self.home == self.root && media::valid_id(id), "无效书库")?;
-        let mut children = self.gates.books.lock().map_err(|_| "书库状态异常")?;
+        require(self.home == self.root && media::valid_id(id), "无效媒体库")?;
+        let mut children = self.gates.books.lock().map_err(|_| "媒体库状态异常")?;
         media::require_book(&self.home, id)?;
         if let Some(child) = children.get(id) {
             return Ok(Some(std::sync::Arc::new(child.view(self.access.clone()))));
@@ -272,7 +274,7 @@ impl Runtime {
             self.home
                 .file_name()
                 .and_then(|v| v.to_str())
-                .ok_or("无效书库")?
+                .ok_or("无效媒体库")?
         };
         self.check_library(id)
     }
@@ -301,6 +303,13 @@ impl Runtime {
         Ok(result)
     }
     fn dispatch(&self, op: &str, mut args: Value) -> Result<Value> {
+        if op == "media_bundle" {
+            require(
+                self.root == self.home && args.get("library").is_none(),
+                "无效媒体库",
+            )?;
+            return media::bundle::dispatch(self, &args);
+        }
         if op == "media_files" {
             require(
                 self.root == self.home && args.get("library").is_none(),
@@ -329,7 +338,7 @@ impl Runtime {
 
         let map = args.as_object_mut().ok_or("请求参数无效")?;
         if let Some(id) = map.remove("library") {
-            let id = id.as_str().ok_or("无效书库")?;
+            let id = id.as_str().ok_or("无效媒体库")?;
             if !matches!(op, "busy" | "expand") {
                 if let Some(child) = self.book(id)? {
                     require(
@@ -343,12 +352,12 @@ impl Runtime {
                                 | "inspect_legacy"
                                 | "import_legacy"
                         ),
-                        "无效书库操作",
+                        "无效媒体库操作",
                     )?;
                     // No secondary library can overwrite the primary Keychain session.
                     if op == "provider" && (args["remember"] == true || args["action"] == "restore")
                     {
-                        return Err("独立书库仅支持当前会话登录".into());
+                        return Err("独立媒体库仅支持当前会话登录".into());
                     }
                     let mut value = child.request(op, args)?;
                     if op == "provider" && value.is_object() {
@@ -465,7 +474,7 @@ impl Runtime {
                 Ok(result)
             }
             "inspect_legacy" | "import_legacy" => {
-                let source = Path::new(args["path"].as_str().ok_or("请选择原书库")?);
+                let source = Path::new(args["path"].as_str().ok_or("请选择原媒体库")?);
                 if op == "inspect_legacy" {
                     return migration::inspect_legacy(root, source);
                 }
@@ -498,7 +507,7 @@ impl Runtime {
         }
         .canonicalize()?;
         if real.starts_with(&self.root) || real.starts_with(&self.legacy) {
-            return Err("请选择书库数据目录以外的位置".into());
+            return Err("请选择媒体库数据目录以外的位置".into());
         }
         Ok(())
     }

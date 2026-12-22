@@ -20,9 +20,9 @@ use url::Url;
 
 const NETWORK: &str = "镜像连接失败或超时";
 const UNTRUSTED: &str = "镜像返回了未受信任的地址";
-const TOO_LARGE: &str = "文件超出书库记录的大小";
-const WRONG_SIZE: &str = "文件大小与书库不一致";
-const WRONG_FILE: &str = "文件不完整或 MD5 与书库不符";
+const TOO_LARGE: &str = "文件超出媒体库记录的大小";
+const WRONG_SIZE: &str = "文件大小与媒体库不一致";
+const WRONG_FILE: &str = "文件不完整或 MD5 与媒体库不符";
 const ARCHIVE: &str = "压缩包校验失败";
 const PAGE_LIMIT: usize = 400_000;
 

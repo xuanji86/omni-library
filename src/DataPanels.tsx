@@ -80,7 +80,7 @@ export function DataPanel({
   }
   return (
     <Modal
-      title={kind === 'trash' ? t('书库回收站') : kind === 'catalog' ? t('书目数据包') : t('数据库管理')}
+      title={kind === 'trash' ? t('媒体库回收站') : kind === 'catalog' ? t('书目数据包') : t('数据库管理')}
       close={() => {
         if (!busy) close()
       }}
@@ -112,7 +112,7 @@ export function DataPanel({
             <section className="group">
               <h3>{t('公共书目')}</h3>
               <p>
-                当前书库共 {data.works.length} 部（含自行新增） · 版本 {data.active.slice(0, 12)}
+                当前媒体库共 {data.works.length} 部（含自行新增） · 版本 {data.active.slice(0, 12)}
               </p>
               <p>
                 {t(
@@ -167,7 +167,7 @@ export function DataPanel({
                     run(async () => {
                       if (
                         op === 'reindex' &&
-                        !(await confirm('重建当前书库索引并重新读取文件？', { title: name }))
+                        !(await confirm('重建当前媒体库索引并重新读取文件？', { title: name }))
                       )
                         return
                       const res = await api('maintenance', { maintenance: op })
@@ -210,7 +210,7 @@ export function DataPanel({
         {busy && <p aria-live="polite">{t('正在处理，请保持应用打开…')}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="line">
-          <small className="grow">{jobs ? t('下载进行中，暂不能切换书库。') : t('原始文件保持不变。')}</small>
+          <small className="grow">{jobs ? t('下载进行中，暂不能切换媒体库。') : t('原始文件保持不变。')}</small>
           <button onClick={close}>{t('完成')}</button>
         </div>
       </fieldset>

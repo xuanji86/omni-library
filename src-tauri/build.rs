@@ -1,4 +1,12 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-changed=src/export.m");
+        cc::Build::new()
+            .file("src/export.m")
+            .flag("-fobjc-arc")
+            .compile("omni_export");
+        println!("cargo:rustc-link-lib=framework=UIKit");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/surface.m");
         cc::Build::new()

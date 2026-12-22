@@ -1,6 +1,7 @@
 // Personal library registry. Books keep their original catalog, edits, shelf,
 // files and job machinery. A book ID is meaningful only within one library.
 mod audiobook;
+pub mod bundle;
 mod manage;
 pub(crate) use manage::local;
 pub use manage::trash_copy;
@@ -24,8 +25,10 @@ pub(crate) fn db(home: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;
     CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,kind TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS hidden_libraries(library TEXT PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE);
-    INSERT OR IGNORE INTO libraries(id,name,kind) VALUES ('main','我的书库','book');
+    INSERT OR IGNORE INTO libraries(id,name,kind) VALUES ('main','我的媒体库','book');
     CREATE TABLE IF NOT EXISTS works(id TEXT PRIMARY KEY, library TEXT NOT NULL REFERENCES libraries, title TEXT NOT NULL,creator TEXT NOT NULL, collection TEXT NOT NULL,year INTEGER,season INTEGER,number INTEGER,cover TEXT,star INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0,UNIQUE(id,library));
+    CREATE TABLE IF NOT EXISTS media_catalogs(library TEXT PRIMARY KEY REFERENCES libraries ON DELETE CASCADE,source TEXT NOT NULL,peer TEXT NOT NULL,revision TEXT NOT NULL,previous TEXT,UNIQUE(source,peer));
+    CREATE TABLE IF NOT EXISTS media_catalog_rows(work TEXT PRIMARY KEY REFERENCES works ON DELETE CASCADE,original TEXT NOT NULL,missing INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS actor_profiles(library TEXT NOT NULL REFERENCES libraries ON DELETE CASCADE,actor TEXT NOT NULL,profile TEXT NOT NULL,PRIMARY KEY(library,actor));
     CREATE TABLE IF NOT EXISTS movie_tags(work TEXT PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,labels TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS movie_covers(work TEXT PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE, wide TEXT NOT NULL, poster TEXT NOT NULL);
@@ -74,7 +77,7 @@ pub(crate) fn require_book(home: &Path, id: &str) -> Result<()> {
             [id],
             |r| r.get(0),
         )?,
-        "找不到书库",
+        "找不到媒体库",
     )
 }
 const LOCKED: &str = "请先解锁隐藏媒体库";
@@ -112,9 +115,20 @@ pub(crate) fn check_cover(rt: &Runtime, id: &str, key: &str) -> Result<()> {
     )
 }
 fn list(db: &Connection, unlocked: bool) -> Result<Value> {
-    let mut query=db.prepare("SELECT l.id,name,kind,archived,seq,paused,url IS NOT NULL,h.library IS NOT NULL FROM libraries l LEFT JOIN subscriptions s ON s.id=l.id LEFT JOIN hidden_libraries h ON h.library=l.id WHERE ? OR h.library IS NULL ORDER BY l.rowid")?;
-    let rows=query.query_map([unlocked],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"archived":r.get::<_,bool>(3)?,"seq":r.get::<_,Option<i64>>(4)?,"paused":r.get::<_,Option<bool>>(5)?,"online":r.get::<_,bool>(6)?,"hidden":r.get::<_,bool>(7)?})))?;
-    Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+    let mut query=db.prepare("SELECT l.id,name,kind,archived,seq,paused,url IS NOT NULL,h.library IS NOT NULL,c.library IS NOT NULL,c.previous IS NOT NULL,coalesce(c.peer,'')<>'' FROM libraries l LEFT JOIN media_catalogs c ON c.library=l.id LEFT JOIN subscriptions s ON s.id=l.id LEFT JOIN hidden_libraries h ON h.library=l.id WHERE ? OR h.library IS NULL ORDER BY l.rowid")?;
+    let rows=query.query_map([unlocked],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"archived":r.get::<_,bool>(3)?,"seq":r.get::<_,Option<i64>>(4)?,"paused":r.get::<_,Option<bool>>(5)?,"online":r.get::<_,bool>(6)?,"hidden":r.get::<_,bool>(7)?,"catalog":r.get::<_,bool>(8)?,"rollback":r.get::<_,bool>(9)?,"pairedCatalog":r.get::<_,bool>(10)?})))?;
+    let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    // Old installations store the original default as data. Do not rename user
+    // libraries or mask a different shelf already using the new display name.
+    if !rows.iter().any(|r| r["name"] == "我的媒体库") {
+        if let Some(main) = rows
+            .iter_mut()
+            .find(|r| r["id"] == "main" && r["name"] == "我的书库")
+        {
+            main["name"] = json!("我的媒体库");
+        }
+    }
+    Ok(Value::Array(rows))
 }
 // Build once for older libraries. Only changed cast lists need retokenizing.
 fn actor_page(rt: &Runtime, db: &mut Connection, a: &Value) -> Result<Value> {
@@ -261,7 +275,7 @@ pub(crate) fn libraries(rt: &Runtime, a: &Value) -> Result<Value> {
                         "UPDATE libraries SET archived=? WHERE id=?",
                         params![action == "archive", id],
                     )? == 1,
-                "主书库不能归档",
+                "主媒体库不能归档",
             )?;
             Ok(Value::Null)
         }
@@ -281,7 +295,7 @@ pub(crate) fn libraries(rt: &Runtime, a: &Value) -> Result<Value> {
                         let dir = if id == "main" {
                             rt.home.clone()
                         } else {
-                            require(valid_id(id), "无效书库")?;
+                            require(valid_id(id), "无效媒体库")?;
                             let base = rt.home.join("Libraries");
                             paths::check_link(&base)?;
                             let dir = base.join(id);
@@ -347,7 +361,7 @@ pub(crate) fn libraries(rt: &Runtime, a: &Value) -> Result<Value> {
                         }
                     }
                     "index" => crate::indexes::items(&db, id, &mut all)?,
-                    _ => items(&db, id, &mut all)?,
+                    _ => items(&db, id, &mut all, false)?,
                 }
             }
             for item in &mut all {
@@ -361,13 +375,13 @@ pub(crate) fn libraries(rt: &Runtime, a: &Value) -> Result<Value> {
     }
 }
 
-fn items(db: &Connection, id: &str, out: &mut Vec<Value>) -> Result<()> {
+fn items(db: &Connection, id: &str, out: &mut Vec<Value>, include_dormant: bool) -> Result<()> {
     let mut works=db.prepare("SELECT w.id,w.title,w.creator,w.collection,w.year,w.season,w.number,w.cover,w.star,w.archived,c.asset,c.finished,m.metadata,
-        CASE w.cover WHEN p.wide THEN 'wide' WHEN p.poster THEN 'poster' END,t.labels
-        FROM works w LEFT JOIN movie_tags t ON t.work=w.id LEFT JOIN movie_covers p ON p.work=w.id LEFT JOIN movie_details m ON w.id=m.work LEFT JOIN audio_cursor c ON w.id=c.book WHERE w.library=? ORDER BY w.rowid DESC")?;
+        CASE w.cover WHEN p.wide THEN 'wide' WHEN p.poster THEN 'poster' END,t.labels,json_extract(b.original,'$.versions'),b.missing
+        FROM works w LEFT JOIN media_catalog_rows b ON b.work=w.id LEFT JOIN movie_tags t ON t.work=w.id LEFT JOIN movie_covers p ON p.work=w.id LEFT JOIN movie_details m ON w.id=m.work LEFT JOIN audio_cursor c ON w.id=c.book WHERE w.library=? AND (? OR b.work IS NULL OR NOT w.archived) ORDER BY w.rowid DESC")?;
     let mut assets=db.prepare("SELECT a.id,a.label,a.ext,a.bytes,a.sha,a.local_path IS NULL,a.position,c.id,c.title,c.number,p.asset IS NOT NULL
         FROM assets a LEFT JOIN audio_chapters c ON a.chapter=c.id LEFT JOIN preferred p ON p.asset=a.id WHERE a.work=? ORDER BY c.number,c.rowid,(p.asset IS NOT NULL) DESC,a.rowid")?;
-    let mut rows = works.query([id])?;
+    let mut rows = works.query(params![id, include_dormant])?;
     while let Some(r) = rows.next()? {
         let wid: String = r.get(0)?;
         let versions=assets.query_map([&wid],|a|{
@@ -388,7 +402,11 @@ fn items(db: &Connection, id: &str, out: &mut Vec<Value>) -> Result<()> {
             .map(|v| serde_json::from_str::<Vec<String>>(&v))
             .transpose()?
             .unwrap_or_default();
-        out.push(json!({"tags":tags,"orientation":r.get::<_,Option<String>>(13)?,"details":details,"library":id,"id":wid,"title":r.get::<_,String>(1)?,"creator":r.get::<_,String>(2)?,"collection":r.get::<_,String>(3)?,"year":r.get::<_,Option<i64>>(4)?,"season":r.get::<_,Option<i64>>(5)?,"number":r.get::<_,Option<i64>>(6)?,"cover":r.get::<_,Option<String>>(7)?,"star":r.get::<_,bool>(8)?,"archived":r.get::<_,bool>(9)?,"resume":r.get::<_,Option<String>>(10)?,"finished":r.get::<_,Option<bool>>(11)?.unwrap_or(false),"assets":versions}));
+        let catalog: Option<String> = r.get(15)?;
+        let versions_meta = catalog
+            .map(|v| serde_json::from_str::<Value>(&v))
+            .transpose()?;
+        out.push(json!({"catalogVersions":versions_meta,"sourceMissing":r.get::<_,Option<bool>>(16)?,"tags":tags,"orientation":r.get::<_,Option<String>>(13)?,"details":details,"library":id,"id":wid,"title":r.get::<_,String>(1)?,"creator":r.get::<_,String>(2)?,"collection":r.get::<_,String>(3)?,"year":r.get::<_,Option<i64>>(4)?,"season":r.get::<_,Option<i64>>(5)?,"number":r.get::<_,Option<i64>>(6)?,"cover":r.get::<_,Option<String>>(7)?,"star":r.get::<_,bool>(8)?,"archived":r.get::<_,bool>(9)?,"resume":r.get::<_,Option<String>>(10)?,"finished":r.get::<_,Option<bool>>(11)?.unwrap_or(false),"assets":versions}));
     }
     Ok(())
 }
@@ -490,6 +508,7 @@ pub(crate) fn import(rt: &Runtime, a: &Value) -> Result<Value> {
     let mut conn = db(&rt.home)?;
     ensure_visible(rt, &conn, lib)?;
     let kind = library_kind(&conn, lib)?;
+    require(!bundle::is_catalog(&conn, lib)?, "目录子库不存放原文件")?;
     let source = Path::new(arg(a, "path")?);
     require(
         source.is_absolute() && source.symlink_metadata()?.is_file(),
@@ -498,7 +517,7 @@ pub(crate) fn import(rt: &Runtime, a: &Value) -> Result<Value> {
     let source = source.canonicalize()?;
     require(
         !source.starts_with(&rt.root) && !source.starts_with(&rt.legacy),
-        "不能引用书库内部文件",
+        "不能引用媒体库内部文件",
     )?;
     let ext = source
         .extension()
@@ -609,6 +628,12 @@ pub(crate) fn dispatch(rt: &Runtime, a: &Value) -> Result<Value> {
     let mut conn = db(&rt.home)?;
     ensure_visible(rt, &conn, lib)?;
     let kind = library_kind(&conn, lib)?;
+    if bundle::is_catalog(&conn, lib)? {
+        require(
+            matches!(arg(a, "action")?, "edit" | "star"),
+            "目录子库仅支持编辑信息和收藏",
+        )?;
+    }
     let n = match arg(a, "action")? {
         "edit" => {
             let w = metadata(a)?;

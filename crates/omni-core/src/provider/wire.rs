@@ -177,7 +177,7 @@ fn receive(
             break;
         }
         received += n as u64;
-        require(received <= size, "文件超出书库记录的大小")?;
+        require(received <= size, "文件超出媒体库记录的大小")?;
         output.write_all(&buf[..n])?;
         if let Some(hash) = &mut md5 {
             hash.update(&buf[..n]);
@@ -273,7 +273,7 @@ pub(super) fn claim(
         require(response.status().as_u16() == 200 && !html, FILE_ERROR)?;
         if let Some(len) = response.headers().get(CONTENT_LENGTH) {
             let len = len.to_str().ok().and_then(|s| s.parse::<u64>().ok());
-            require(len == hit["size"].as_u64(), "文件大小与书库不一致")?;
+            require(len == hit["size"].as_u64(), "文件大小与媒体库不一致")?;
         }
         return receive(response, hit, stop, report, started, timeout);
     }

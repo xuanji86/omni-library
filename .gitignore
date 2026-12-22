@@ -51,6 +51,7 @@
 !/crates/omni-core/examples/backend_driver.rs
 !/tests/
 !/tests/ui.mjs
+!/tests/film-packages.mjs
 !/tests/web.mjs
 !/tests/fixtures/
 !/tests/fixtures/.gitignore
@@ -72,6 +73,7 @@
 !/tests/fixtures/sample.omniindex
 
 !/src-tauri/src/surface.m
+!/src-tauri/src/export.m
 !/scripts/ios-sim.sh
 !/src-tauri/icons/omni-ios.svg
 !/src-tauri/gen/

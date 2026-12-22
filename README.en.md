@@ -84,9 +84,17 @@ The update prompt waits until editing and downloads finish. Choose Download and 
 
 **The two libraries are independent.** Connecting does not upload local books, sources, reading history or Keychain entries. Changes made while connected go to the server. Network failures never redirect writes to the local library. Disconnect or restart the desktop app to return to local mode.
 
+### Movie and TV catalogs
+
+In a local library, open Movies, TV Shows or All Media and choose the film package action. Export one or more regular collections to an `.omnimedia` file. It contains metadata, season and episode numbers, artwork, tags and version hashes. It excludes video, subtitles, local paths, favorites, progress and hidden collections. Share only material you have permission to distribute.
+
+Preview changes before importing. Each source collection gets its own catalog. Refreshes keep local edits unless you explicitly choose the incoming version. Missing items remain marked. Revert individual collections to the previous snapshot in the same dialog. An identical local file is linked by SHA-256. For paired transfers, use LAN sharing on the Mac to send a package to a specific device. Accept on the device, select a local library and review changes. Original videos can be saved separately while the Mac still shares them.
+
 ## Connect an iPhone or iPad to a Mac
 
 On the same local network, enable LAN sharing on the Mac library picker. It starts off by default. Allow local network access on your mobile device and select the Mac from the home screen. Approve only when both six-digit codes match. Paired devices can browse and edit local libraries and download or stream managed and referenced media. Hidden libraries require separate unlocking. The private vault and encrypted paired libraries are excluded. You can revoke access on the Mac. Files already downloaded stay on the device.
+
+With Tailscale running on both devices, My Devices tries the LAN first and falls back to Tailscale. Existing pairings keep their original credentials. Open My Devices once on the LAN after updating both apps or enter the Mac’s Tailscale address and port in the device menu. The Mac must be awake, sharing enabled and the port reachable. A new device can pair remotely using the address and the same six-digit confirmation.
 
 Each release includes an unsigned `Omni-Library-iOS-arm64-unsigned.ipa` for iPhone and iPad running iOS or iPadOS 18 or later. Verify it against `SHA256SUMS` and sign it before installing.
 

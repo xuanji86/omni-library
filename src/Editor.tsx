@@ -793,7 +793,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
       }
     } catch (e) {
       if (manual && !done) await refresh().catch((reason) => notify(t('刷新失败：') + t(message(reason))))
-      warn((done ? t('已写入，刷新失败，请重新载入书库。') : '') + t(message(e)))
+      warn((done ? t('已写入，刷新失败，请重新载入媒体库。') : '') + t(message(e)))
     } finally {
       wait(false)
     }
@@ -949,7 +949,7 @@ function BookForm({ task, data, refresh, close, notify }: PanelProps & { task: F
                     if (c) return pickWork()
                     const first = data.works[0]
                     if (first) await pickWork(first)
-                    else warn(t('书库为空，请先新建书目。'))
+                    else warn(t('媒体库为空，请先新建书目。'))
                   }}
                 />
               )}

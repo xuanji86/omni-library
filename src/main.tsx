@@ -35,7 +35,7 @@ import { Inspector, codeOf } from './Detail'
 import { DataPanel } from './DataPanels'
 
 import { CloudPicker, pair } from './Pairing'
-import { PairPrompt } from './Share'
+import { CatalogInbox, PairPrompt } from './Share'
 import { macPlayer } from './Cinema'
 import { Start, Categories, locations, type Visit } from './Places'
 import { PlaceContext, useApi } from './api'
@@ -259,7 +259,7 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
       (scoped.get('library') || 'main') !== library ||
       (scoped.get('place') || 'primary') !== visit.place.id
     )
-      return say('请先切换到链接所属书库')
+      return say('请先切换到链接所属媒体库')
     const match = /^omni(?:-media-preview)?:\/\/book\/(\d+)$/.exec(url.split('?')[0])
     if (!match) return say('无效的作品链接')
     const id = Number(match[1])
@@ -272,7 +272,7 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
           : data.works.filter((w) => w.aliases?.includes(id))
     if (hits.length === 1) select(hits[0].id)
     else if (hits.length) options(hits)
-    else say('当前书库中没有这部作品')
+    else say('当前媒体库中没有这部作品')
   }, [data, url, panel, editor])
   const updates = useUpdates(!!data)
   const busy = !!active || !!editor || ['database', 'catalog'].includes(panel)
@@ -337,7 +337,7 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
             {remote && <button onClick={disconnect}>断开连接</button>}
           </>
         ) : (
-          <p>{remote ? '正在打开服务端书库…' : '正在打开本机书库…'}</p>
+          <p>{remote ? '正在打开服务端媒体库…' : '正在打开本机媒体库…'}</p>
         )}
       </div>
     )
@@ -387,7 +387,7 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
         />
       )}
       {panel === 'connection' && (
-        <Modal title="书库连接" close={close}>
+        <Modal title="媒体库连接" close={close}>
           <ConnectionPanel locale={s?.locale} blocked={!!active} />
         </Modal>
       )}
@@ -559,6 +559,7 @@ function Workspace({ visit, exit, initialURL }: { visit: Visit; exit: () => void
           choose(k)
         }}
         place={visit.place.name}
+        paired={visit.place.paired}
         category={category}
         view={views.current.get(category)!}
         back={back}
@@ -645,6 +646,7 @@ function Root() {
   return (
     <PrivateContext.Provider value={access}>
       {macPlayer && <PairPrompt />}
+      {ios && (!visit || remote) && <CatalogInbox />}
       {visit ? (
         <PlaybackPlace.Provider value={visit.place.id}>
           <PlaceContext.Provider value={visit.session}>

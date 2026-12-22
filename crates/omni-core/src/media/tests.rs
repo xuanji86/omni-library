@@ -561,3 +561,225 @@ fn management_large_book_preserves_originals() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn old_default_label_does_not_rename_or_mask_custom_media() -> Result<()> {
+    let (_tmp, rt) = fixture()?;
+    let db = db(&rt.home)?;
+    db.execute("UPDATE libraries SET name='我的书库' WHERE id='main'", [])?;
+    assert_eq!(list(&db, false)?[0]["name"], "我的媒体库");
+    assert_eq!(
+        db.query_row("SELECT name FROM libraries WHERE id='main'", [], |r| r
+            .get::<_, String>(
+            0
+        ))?,
+        "我的书库"
+    );
+    create(&rt, "music", "我的媒体库")?;
+    assert_eq!(list(&db, false)?[0]["name"], "我的书库");
+    db.execute("UPDATE libraries SET name='私人收藏' WHERE id='main'", [])?;
+    assert_eq!(list(&db, false)?[0]["name"], "私人收藏");
+    Ok(())
+}
+
+#[test]
+fn film_package_roundtrip_updates_and_rollback() -> Result<()> {
+    let (dir, src) = fixture()?;
+    let (_other, dst) = fixture()?;
+    let movie = create(&src, "movie", "放映室")?;
+    let episode = create(&src, "episode", "剧场")?;
+    let path = dir.path().join("private-source.mkv");
+    let add = |lib: &str, title: &str, byte: u8| -> Result<Value> {
+        fs::write(&path, [26, 69, 223, 163, byte])?;
+        src.request("media_add",json!({"shelf":lib,"title":title,"path":path,"tags":["剧情"],"collection":"远行","season":1,"number":byte}))
+    };
+    let one = add(&movie, "启航", 1)?;
+    let two = add(&episode, "启航", 2)?;
+    let raw = include_bytes!("../../../../src-tauri/icons/128x128.png");
+    let art = crate::storage::artwork(&src.home, raw)?;
+    src.request(
+        "media",
+        json!({"action":"art","shelf":movie,"id":one["id"],"cover":art}),
+    )?;
+    src.request(
+        "media",
+        json!({"action":"star","value":true,"shelf":movie,"id":one["id"]}),
+    )?;
+    db(&src.home)?.execute(
+        "INSERT INTO movie_details VALUES(?,?)",
+        params![
+            one["id"].as_str(),
+            json!({"actors":"甲","code":"A","genres":"Drama","studio":"Test","summary":"第一部"})
+                .to_string()
+        ],
+    )?;
+    let pack = |file: &str| -> Result<PathBuf> {
+        let p = dir.path().join(file);
+        src.request(
+            "media_bundle",
+            json!({"action":"export","shelves":[movie,episode],"path":p}),
+        )?;
+        Ok(p)
+    };
+    let preview = |p: &Path| dst.request("media_bundle", json!({"action":"preview","path":p}));
+    let install = |p: &Path, stamp: &Value, take: Value| {
+        dst.request(
+            "media_bundle",
+            json!({"action":"install","path":p,"stamp":stamp,"take":take}),
+        )
+    };
+    let browse = || dst.request("libraries", json!({"action":"browse"}));
+    fs::write(src.home.join(".paired"), b"test")?;
+    assert!(pack("encrypted.omnimedia").is_err());
+    fs::remove_file(src.home.join(".paired"))?;
+    let first = pack("电影 一.omnimedia")?;
+    assert!(pack("电影 一.omnimedia").is_err());
+    let mut zip = crate::ebook::open_zip(&first)?;
+    assert_eq!(zip.len(), 4);
+    let mut record = String::new();
+    zip.by_name(&format!("records/{movie}.json"))?
+        .read_to_string(&mut record)?;
+    for forbidden in [
+        "private-source",
+        "local_path",
+        "position",
+        "star",
+        "Books/",
+        "file://",
+    ] {
+        assert!(!record.contains(forbidden));
+    }
+    let initial = preview(&first)?;
+    assert_eq!(initial["shelves"][0]["added"], 1);
+    assert_eq!(browse()?["items"], json!([]));
+    let result = install(&first, &initial["stamp"], json!({}))?;
+    let id = &result["ids"][0];
+    let data = browse()?;
+    assert_eq!(data["items"].as_array().unwrap().len(), 2);
+    let work = &data["items"][0];
+    assert_eq!(work["assets"], json!([]));
+    assert_eq!(work["catalogVersions"][0]["bytes"], 5);
+    assert_eq!(work["details"]["actors"], "甲");
+    assert_eq!(work["star"], false);
+    assert_eq!(data["items"][1]["number"], 2);
+    assert!(
+        crate::storage::thumbnail(&dst.home, arg(work, "cover")?, 80)?
+            .starts_with("data:image/jpeg")
+    );
+    let again = preview(&first)?;
+    assert_eq!(
+        install(&first, &again["stamp"], json!({}))?["ids"],
+        result["ids"]
+    );
+    assert!(dst
+        .request("media_add", json!({"shelf":id,"title":"X","path":path}))
+        .is_err());
+    src.request(
+        "media",
+        json!({"action":"edit","shelf":movie,"id":one["id"],"title":"新版"}),
+    )?;
+    src.request(
+        "media",
+        json!({"action":"archive","shelf":episode,"id":two["id"]}),
+    )?;
+    add(&movie, "新片", 3)?;
+    let second = pack("二.omnimedia")?;
+    let stale = preview(&second)?;
+    dst.request(
+        "media",
+        json!({"action":"edit","shelf":id,"id":work["id"],"title":"我的修改"}),
+    )?;
+    dst.request(
+        "media",
+        json!({"action":"star","shelf":id,"id":work["id"],"value":true}),
+    )?;
+    assert!(install(&second, &stale["stamp"], json!({})).is_err());
+    assert_eq!(browse()?["items"].as_array().unwrap().len(), 2);
+    let change = preview(&second)?;
+    assert_eq!(
+        change["shelves"][0]["conflicts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(change["shelves"][1]["missing"], 1);
+    install(&second, &change["stamp"], json!({}))?;
+    let data = browse()?;
+    assert!(data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["title"] == "我的修改" && w["star"] == true));
+    assert!(data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["sourceMissing"] == true));
+    let added = data["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["title"] == "新片")
+        .unwrap();
+    dst.request("media",json!({"action":"edit","shelf":id,"id":added["id"],"title":"新版手动片名","tags":["保留标签"]}))?;
+    dst.request(
+        "media",
+        json!({"action":"star","shelf":id,"id":added["id"],"value":true}),
+    )?;
+    let rollback = || dst.request("media_bundle", json!({"action":"rollback","shelf":id}));
+    rollback()?;
+    assert!(rollback().is_err());
+    let restored = browse()?;
+    assert_eq!(restored["items"][0]["title"], "我的修改");
+    assert_eq!(restored["items"][0]["star"], true);
+    let change = preview(&second)?;
+    install(
+        &second,
+        &change["stamp"],
+        json!({movie.clone():[one["id"]]}),
+    )?;
+    assert!(browse()?["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["title"] == "新版" && w["star"] == true));
+    let latest = browse()?;
+    let reappeared = latest["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == added["id"])
+        .unwrap();
+    assert_eq!(
+        reappeared["title"], "新版手动片名",
+        "回滚再导入必须保留新增条目的个人编辑"
+    );
+    assert_eq!(reappeared["tags"], json!(["保留标签"]));
+    assert_eq!(reappeared["star"], true);
+    db(&src.home)?.execute("INSERT INTO hidden_libraries VALUES(?)", [&movie])?;
+    src.access.set_unlocked(true);
+    assert!(pack("hidden.omnimedia").is_err());
+    // A valid ZIP with modified metadata is still invalid. Unexpected entries
+    // must also fail without ever extracting a member-supplied path.
+    for extra in [false, true] {
+        let mut bad = zip::ZipWriter::new(fs::File::create(&second)?);
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zip.len() {
+            let mut src = zip.by_index(i)?;
+            bad.start_file(src.name(), opts)?;
+            if !extra && src.name().starts_with("records/") {
+                bad.write_all(b"[] ")?;
+            } else {
+                std::io::copy(&mut src, &mut bad)?;
+            }
+        }
+        if extra {
+            bad.start_file("../outside", opts)?;
+            bad.write_all(b"unexpected")?;
+        }
+        bad.finish()?;
+        assert!(preview(&second).is_err());
+        assert!(!dir.path().join("outside").exists());
+    }
+    fs::write(&second, b"not a package")?;
+    assert!(preview(&second).is_err());
+    Ok(())
+}
