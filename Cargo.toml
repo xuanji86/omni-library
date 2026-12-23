@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/omni-core", "crates/omni-server", "src-tauri"]
+members = ["crates/omni-cli", "crates/omni-core", "crates/omni-server", "src-tauri"]
 resolver = "3"
 
 [profile.release]

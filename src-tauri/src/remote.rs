@@ -1,5 +1,6 @@
 //! The desktop keeps the bearer token in the Rust process only. No remote
 //! page is loaded into the privileged WebView and we never follow redirects.
+pub(super) use omni_core::server_origin as origin;
 use reqwest::blocking::{multipart, Client, Response};
 use serde_json::{json, Value};
 use std::{
@@ -8,7 +9,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use url::Url;
 
 // WebKit probes bytes 0-1, 0-7, then 0-65535 and re-reads tags inside
 // the same block. Keep only that authenticated block for this playback.
@@ -31,26 +31,6 @@ struct Connection {
 }
 #[derive(Default)]
 pub struct Remote(Mutex<Option<Connection>>);
-
-pub(super) fn origin(address: &str) -> Result<String, String> {
-    let u = Url::parse(address.trim()).map_err(|_| "服务端地址无效")?;
-    if !u.username().is_empty()
-        || u.password().is_some()
-        || u.query().is_some()
-        || u.fragment().is_some()
-        || u.path() != "/"
-        || u.host().is_none()
-    {
-        return Err("请填写服务端根地址，不含用户名、路径或参数".into());
-    }
-    if u.scheme() != "https"
-        && !(u.scheme() == "http"
-            && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
-    {
-        return Err("远程连接需要 HTTPS，仅本机允许 HTTP".into());
-    }
-    Ok(u.origin().ascii_serialization())
-}
 
 fn checked(resp: Response) -> Result<Response, String> {
     if resp.status().is_success() {

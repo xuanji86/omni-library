@@ -147,6 +147,57 @@ OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server
 
 </details>
 
+## 命令行和 MCP
+
+在仓库根目录运行 `cargo install --locked --path crates/omni-cli` 安装 `omni`。默认使用当前系统账号的 Omni Library 桌面数据。使用 `omni --home /path/to/empty-directory init` 可以新建独立的空测试库。命令行成功时向标准输出写 JSON，失败时向标准错误写原因并以非零状态退出。
+
+```sh
+omni help
+omni help edit
+omni spaces
+omni shelves
+omni search --kind audiobook --limit 10
+omni search --query "灯塔" --offset 0 --limit 25
+omni detail --shelf main --id 900001
+omni --read-only search --favorite true
+```
+
+先用 `spaces` 选择本机位置或未加密的服务端空间，再用 `shelves` 查子库 ID。默认位置是 `primary`，主电子书子库是 `main`。其他位置在命令前加 `--space ID`。作品 ID 用字符串传递，并与子库 ID 一起使用。搜索、详情内的版本和回收站默认每页 25 条，最多 100 条，下一页使用返回的 `next` 作为 `--offset`。
+
+```sh
+omni import --shelf main --path ./book.epub --title "海岛" --language 中文
+omni shelf-create --kind audiobook --name "听书"
+omni import --shelf "$SHELF" --path ./01.mp3 --collection "海岛" --title "第一章 灯塔" --number 1
+omni edit --shelf "$SHELF" --id "$WORK" --creator "林笙"
+omni favorite --shelf "$SHELF" --id "$WORK" --value true
+omni progress --shelf "$SHELF" --asset "$ASSET" --position 120
+omni archive --shelf "$SHELF" --id "$WORK"
+omni search --shelf "$SHELF" --archived true
+omni restore --shelf "$SHELF" --id "$WORK"
+```
+
+将示例变量替换成上一步的实际 ID。`detail` 的 `assets.items` 给出文件 ID 和章节 ID。电子书导入需要语言和书名或已有书目 ID。本机音视频默认引用原文件，加 `--copy true` 托管副本。服务端导入会上传文件。用桌面端查看外部改动时，请刷新媒体库。
+
+- `edit` 仅修改提供的字段。`chapters` 需要编辑前的有序章节 ID 和完整的新列表，可用 `omni chapters --json '{"shelf":"…","id":"…","before":["…"],"rows":[{"id":"…","number":1,"title":"序章"}]}'`。每个章节 ID 只列一次。
+- `archive` 与 `restore` 处理媒体作品。删除、合并需在 `--confirm` 中重复命令帮助指定的目标 ID。删除媒体记录保留原文件。电子书按版本使用 `trash-edition`、`trash`、`restore-edition`。主库、电子书和订阅索引不提供整库删除。
+- CLI 和 MCP 均排除隐藏库、加密配对卷和加密云空间。桌面端解锁不会让命令行获得相同权限。与旧版桌面端交替操作同一本书时，等当前写入结束再编辑。
+
+**自部署服务端**使用 `OMNI_TOKEN_FILE` 或 `OMNI_TOKEN`。远程地址须为 HTTPS 根地址，只有回环地址可以使用 HTTP。
+
+```sh
+OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example.org spaces
+OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example.org --space primary shelves
+```
+
+**MCP** 通过标准输入输出运行。可在终端用以下命令接入 Codex，其他客户端填写同一可执行文件的绝对路径和参数 `["mcp"]`。服务端连接改用 `["--server", "https://library.example.org", "mcp"]`，在客户端环境中配置令牌文件。客户端选用 `["--read-only", "mcp"]` 时只提供查询。
+
+```sh
+codex mcp add omni-library -- "$(command -v omni)" mcp
+codex mcp get omni-library
+```
+
+MCP 管理已入库的内容，工具名用下划线代替命令中的连字符。`init`、`new-book` 和 `import` 只在终端提供。工具参数不能改动服务器地址、数据库路径或凭据。删除确认参数用于核对目标，是否要求人工批准由 MCP 客户端控制。
+
 ## 开发
 
 React 界面与 Rust 核心各维护一份。桌面端经 Tauri IPC 访问本机库，远程模式和浏览器通过同一套 HTTP 接口访问 Axum 服务。

@@ -138,6 +138,26 @@ OMNI_TOKEN_FILE=/secure/omni-token OMNI_DATA=./server-data ./omni-server
 
 </details>
 
+## CLI and MCP
+
+Run `cargo install --locked --path crates/omni-cli` from the repository root. The `omni` binary uses the current user's desktop library. Create an isolated test library with `omni --home /path/to/empty-directory init`. Commands print JSON on success and report errors on stderr with a nonzero exit status.
+
+```sh
+omni help
+omni help edit
+omni spaces
+omni shelves
+omni search --query "lighthouse" --limit 10
+omni detail --shelf main --id 900001
+omni import --shelf main --path ./book.pdf --title "Islands" --language 英语
+OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example.org --space primary shelves
+codex mcp add omni-library -- "$(command -v omni)" mcp
+```
+
+Select a location with `--space` before the command. The default is `primary`. Use IDs from `shelves` and `search`. Use the returned `next` as the next `--offset` for paged results. Specify a language label when importing ebooks. Local media imports reference the original by default. Use `--copy true` for managed copies. Remote imports upload a copy. Use HTTPS except on loopback. Authentication uses `OMNI_TOKEN_FILE` or `OMNI_TOKEN`.
+
+MCP uses stdio. Set the program to the absolute path of `omni` and the arguments to `["mcp"]`, `["--read-only", "mcp"]`, or `["--server", "https://library.example.org", "mcp"]`. Configure remote credentials in the client's environment. Tool names use underscores in place of hyphens. File import, manual book creation and initialization are CLI only. Hidden and encrypted libraries are excluded. Destructive tools require the exact target ID in `confirm`. Configure human approval in the client. Removing media records retains original files. Ebook editions move to library trash. Refresh the desktop library after external changes. Avoid simultaneous edits in older desktop versions.
+
 ## Development
 
 Both clients use the same React interface and Rust core. Desktop offline mode uses Tauri IPC. Remote mode and the browser share the Axum HTTP API.

@@ -339,18 +339,26 @@ pub fn rebuild(home: &Path, extra: &[Value]) -> Result<()> {
     )
 }
 
-fn apply(home: &Path, action: &str, path: Option<&Path>) -> Result<()> {
+// A second process (the CLI or an MCP client) cannot share Runtime's mutex.
+// Keep the same SQLite gate for projection switches and edition changes.
+pub(crate) fn gate(home: &Path) -> Result<Connection> {
     let root = home.join("Catalog");
     fs::create_dir_all(&root)?;
     let lock_path = root.join(".switch.sqlite");
     check_link(&root)?;
     check_link(&lock_path)?;
-    let mut lock = Connection::open_with_flags(
+    let lock = Connection::open_with_flags(
         lock_path,
         rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     lock.busy_timeout(Duration::from_secs(15))?;
+    Ok(lock)
+}
+
+fn apply(home: &Path, action: &str, path: Option<&Path>) -> Result<()> {
+    let mut lock = gate(home)?;
     let _guard = lock.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    let root = home.join("Catalog");
     let books = home.join("Books");
     if action == "open" {
         layout::recover(home)?;

@@ -783,3 +783,25 @@ fn film_package_roundtrip_updates_and_rollback() -> Result<()> {
     assert!(preview(&second).is_err());
     Ok(())
 }
+
+#[test]
+fn stale_media_patch_preserves_newer_metadata() -> Result<()> {
+    let (tmp, rt) = fixture()?;
+    let shelf = create(&rt, "music", "音乐")?;
+    let file = tmp.path().join("track.flac");
+    fs::write(&file, b"fLaC-demo")?;
+    let song = rt.request(
+        "media_add",
+        json!({"shelf":shelf,"title":"Initial","path":file}),
+    )?;
+    let mut edit = json!({"action":"edit","shelf":shelf,"id":song["id"],"title":"New"});
+    rt.request("media", edit.clone())?;
+    edit["expected"] = json!({"title":"Initial","creator":"","collection":"","year":null,"season":null,"number":null});
+    edit["title"] = json!("Stale");
+    assert!(rt.request("media", edit).is_err());
+    assert_eq!(
+        rt.request("libraries", json!({"action":"browse"}))?["items"][0]["title"],
+        "New"
+    );
+    Ok(())
+}

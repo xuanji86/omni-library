@@ -638,6 +638,16 @@ pub(crate) fn dispatch(rt: &Runtime, a: &Value) -> Result<Value> {
         "edit" => {
             let w = metadata(a)?;
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            // A CLI metadata patch reads the original row before merging. Check
+            // inside the write transaction so another client cannot lose edits.
+            if let Some(expected) = a.get("expected") {
+                let actual=tx.query_row("SELECT title,creator,collection,year,season,number FROM works WHERE id=? AND library=? AND archived=0",params![id,lib],|r|Ok(json!({
+                    "title":r.get::<_,String>(0)?, "creator":r.get::<_,String>(1)?,
+                    "collection":r.get::<_,String>(2)?, "year":r.get::<_,Option<i64>>(3)?,
+                    "season":r.get::<_,Option<i64>>(4)?, "number":r.get::<_,Option<i64>>(5)?
+                })))?;
+                require(&actual == expected, "作品已更新，请重新读取后编辑")?;
+            }
             let count=tx.execute("UPDATE works SET title=?,creator=?,collection=?,year=?,season=?,number=? WHERE id=? AND library=? AND archived=0",params![w["title"].as_str(),w["creator"].as_str(),w["collection"].as_str(),w["year"].as_i64(),w["season"].as_i64(),w["number"].as_i64(),id,lib])?;
             require(count == 1, "作品不存在或已归档")?;
             tags(&tx, &kind, id, a)?;

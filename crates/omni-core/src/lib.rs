@@ -36,6 +36,26 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+pub fn server_origin(address: &str) -> std::result::Result<String, String> {
+    let u = url::Url::parse(address.trim()).map_err(|_| "服务端地址无效")?;
+    if !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+        || u.path() != "/"
+        || u.host().is_none()
+    {
+        return Err("请填写服务端根地址，不含用户名、路径或参数".into());
+    }
+    if u.scheme() != "https"
+        && !(u.scheme() == "http"
+            && matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+    {
+        return Err("远程连接需要 HTTPS，仅本机允许 HTTP".into());
+    }
+    Ok(u.origin().ascii_serialization())
+}
+
 fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_reader(BufReader::new(fs::File::open(
         path,
@@ -134,8 +154,13 @@ impl LibraryAccess {
 #[derive(Default)]
 struct Gates {
     books: Mutex<std::collections::HashMap<String, std::sync::Arc<Runtime>>>,
-    library: Mutex<Option<downloads::Downloads>>,
+    library: Mutex<LibraryState>,
     lookup: Mutex<()>,
+}
+#[derive(Default)]
+struct LibraryState {
+    opened: bool,
+    downloads: Option<downloads::Downloads>,
 }
 pub struct Runtime {
     pub home: PathBuf,
@@ -183,17 +208,15 @@ impl Runtime {
         Ok(result)
     }
     pub fn transferring(&self) -> bool {
-        self.gates
-            .library
+        self.gates.library.lock().map_or(true, |d| {
+            d.downloads.as_ref().is_some_and(|jobs| jobs.transferring())
+        }) || self
+            .gates
+            .books
             .lock()
-            .map_or(true, |d| d.as_ref().is_some_and(|jobs| jobs.transferring()))
-            || self
-                .gates
-                .books
-                .lock()
-                .map_or(true, |kids| kids.values().any(|child| child.transferring()))
+            .map_or(true, |kids| kids.values().any(|child| child.transferring()))
     }
-    fn existing(home: PathBuf, legacy: PathBuf) -> Result<Self> {
+    pub fn existing(home: PathBuf, legacy: PathBuf) -> Result<Self> {
         let home = home.canonicalize()?;
         let legacy = legacy.canonicalize().unwrap_or(legacy);
         require(
@@ -448,12 +471,28 @@ impl Runtime {
             return storage::preferences(root, op, args);
         }
 
-        if library.is_none() {
+        if !library.opened {
             migration::recover(root)?;
             packages::open(root)?;
-            *library = Some(downloads::Downloads::new(root)?);
+            library.opened = true;
         }
-        let downloads = library.as_mut().ok_or("服务尚未就绪")?;
+        let mut gate;
+        let _guard = if matches!(
+            op,
+            "bootstrap"
+                | "detail"
+                | "mark"
+                | "metadata"
+                | "manage"
+                | "collect"
+                | "import"
+                | "maintenance"
+        ) {
+            gate = packages::gate(root)?;
+            Some(gate.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?)
+        } else {
+            None
+        };
         match op {
             "bootstrap" => {
                 let mut state = packages::current(root)?;
@@ -469,7 +508,9 @@ impl Runtime {
             "catalog" => {
                 let result = packages::switch(root, &args)?;
                 if args["action"] != "export" {
-                    downloads.catalog_changed()?;
+                    if let Some(downloads) = library.downloads.as_mut() {
+                        downloads.catalog_changed()?;
+                    }
                 }
                 Ok(result)
             }
@@ -481,13 +522,22 @@ impl Runtime {
                 let result = migration::import_legacy(root, source)?;
                 // A failed open must leave the service uninitialized so retry recovers
                 // the committed migration before it can read the previous projection.
-                *library = None;
+                *library = LibraryState::default();
                 packages::open(root)?;
-                *library = Some(downloads::Downloads::new(root)?);
+                library.opened = true;
                 Ok(result)
             }
             "jobs" | "mirrors" | "enqueue" | "save_download" | "provider" => {
-                downloads.dispatch(op, &args)
+                // Opening the download queue cleans abandoned .part files. A
+                // short-lived CLI lookup must never clean another process's job.
+                if library.downloads.is_none() {
+                    library.downloads = Some(downloads::Downloads::new(root)?);
+                }
+                library
+                    .downloads
+                    .as_mut()
+                    .ok_or("服务尚未就绪")?
+                    .dispatch(op, &args)
             }
             _ => Err("不支持的命令".into()),
         }

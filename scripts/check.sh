@@ -9,6 +9,7 @@ cargo clippy --release --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked --release -- --nocapture
 node tests/ui.mjs
 node tests/film-packages.mjs
-cargo build --release --locked -p omni-server
+cargo build --release --locked -p omni-server -p omni-cli
+node tests/cli.mjs
 node tests/web.mjs
 node tests/media.mjs

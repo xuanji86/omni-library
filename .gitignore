@@ -53,6 +53,7 @@
 !/tests/ui.mjs
 !/tests/film-packages.mjs
 !/tests/web.mjs
+!/tests/cli.mjs
 !/tests/fixtures/
 !/tests/fixtures/.gitignore
 !/tests/fixtures/README.md

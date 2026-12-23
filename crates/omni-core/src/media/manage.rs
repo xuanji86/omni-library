@@ -93,7 +93,7 @@ fn copy_work(db: &Connection, src: &str, dst: &str) -> Result<String> {
     }
     Ok(work)
 }
-fn chapters(db: &Connection, book: &str, a: &Value, cmd: &str) -> Result<()> {
+fn chapters(db: &Connection, book: &str, a: &Value, cmd: &str) -> Result<Option<String>> {
     let ids = selected(a, "chapters")?;
     let original = strings(
         db,
@@ -135,6 +135,7 @@ fn chapters(db: &Connection, book: &str, a: &Value, cmd: &str) -> Result<()> {
                 )?;
                 db.execute("UPDATE assets SET work=? WHERE chapter=?", params![new, id])?;
             }
+            return Ok(Some(new));
         }
         "removeChapters" => {
             for c in ids {
@@ -146,7 +147,7 @@ fn chapters(db: &Connection, book: &str, a: &Value, cmd: &str) -> Result<()> {
         }
         _ => return Err("不支持的章节操作".into()),
     }
-    Ok(())
+    Ok(None)
 }
 fn merge(db: &Connection, ids: &[String]) -> Result<()> {
     require(ids.len() > 1, "请至少选择两本书")?;
@@ -317,7 +318,7 @@ pub(super) fn manage(rt: &Runtime, a: &Value) -> Result<Value> {
             }
         }
         "merge" => merge(&tx, &ids)?,
-        "split" | "chapters" | "removeChapters" => chapters(&tx, first, a, cmd)?,
+        "split" | "chapters" | "removeChapters" => created.extend(chapters(&tx, first, a, cmd)?),
         "reset" | "finish" => {
             for work in &ids {
                 tx.execute("UPDATE assets SET position=0 WHERE work=?", [work])?;
