@@ -189,6 +189,8 @@ OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example
 OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example.org --space primary shelves
 ```
 
+在 Mac 首页的「本机设置 → MCP」或电子书「媒体库设置 → 配置 → MCP」中，可以开关当前用户的 MCP 访问。默认开启，以保留已有连接。关闭后，当前及新启动的 `omni mcp` 都无法发起新的工具调用，范围包括本机库、`--home` 和自部署服务器。已开始的操作会继续完成。终端 CLI 和 Codex 注册不变。旧版 `omni` 需更新并重新连接一次才能识别开关。
+
 **MCP** 通过标准输入输出运行。可在终端用以下命令接入 Codex，其他客户端填写同一可执行文件的绝对路径和参数 `["mcp"]`。服务端连接改用 `["--server", "https://library.example.org", "mcp"]`，在客户端环境中配置令牌文件。客户端选用 `["--read-only", "mcp"]` 时只提供查询。
 
 ```sh

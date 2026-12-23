@@ -15,6 +15,10 @@
   align-items: center;
   margin-top: 10px;
 }
+.component-panel label.between {
+  margin-top: 0;
+  cursor: pointer;
+}
 dialog.cinema {
   width: 100vw;
   height: 100vh;

@@ -156,6 +156,8 @@ codex mcp add omni-library -- "$(command -v omni)" mcp
 
 Select a location with `--space` before the command. The default is `primary`. Use IDs from `shelves` and `search`. Use the returned `next` as the next `--offset` for paged results. Specify a language label when importing ebooks. Local media imports reference the original by default. Use `--copy true` for managed copies. Remote imports upload a copy. Use HTTPS except on loopback. Authentication uses `OMNI_TOKEN_FILE` or `OMNI_TOKEN`.
 
+On Mac, open **Local settings → MCP** to control MCP access for the current user. It defaults to on for existing setups. Turning it off blocks new tool requests from both new and connected clients, including custom homes and self-hosted servers. In-flight operations finish. CLI commands and Codex registration are unchanged. Update older `omni` binaries and reconnect once for the switch to take effect.
+
 MCP uses stdio. Set the program to the absolute path of `omni` and the arguments to `["mcp"]`, `["--read-only", "mcp"]`, or `["--server", "https://library.example.org", "mcp"]`. Configure remote credentials in the client's environment. Tool names use underscores in place of hyphens. File import, manual book creation and initialization are CLI only. Hidden and encrypted libraries are excluded. Destructive tools require the exact target ID in `confirm`. Configure human approval in the client. Removing media records retains original files. Ebook editions move to library trash. Refresh the desktop library after external changes. Avoid simultaneous edits in older desktop versions.
 
 ## Development

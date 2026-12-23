@@ -78,7 +78,7 @@ export function desktopDriver() {
       if (cmd === 'locations' || cmd === 'paired') return dispatch(cmd, a)
       if (cmd === 'check_update') return updates?.check() ?? null
       if (cmd === 'install_update' && updates) return updates.install(a.version)
-      if (['server', 'audio', 'private_area', 'video_plugin', 'jav_metadata'].includes(cmd))
+      if (['server', 'audio', 'private_area', 'video_plugin', 'mcp_access', 'jav_metadata'].includes(cmd))
         return dispatch(cmd, a, a.location)
       // Browser request interception does not cover requests from the native backend.
       if (

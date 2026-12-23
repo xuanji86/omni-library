@@ -17,7 +17,21 @@ writeFileSync(path.join(inbox, 'chapter.flac'), Buffer.from('fLaC-synthetic'))
 writeFileSync(path.join(inbox, 'other.flac'), Buffer.from('fLaC-second'))
 const exe = path.resolve('target/release/omni')
 const token = randomBytes(32).toString('hex')
-const env = { ...process.env, OMNI_TOKEN: token, OMNI_TOKEN_FILE: undefined }
+const env = {
+  ...process.env,
+  HOME: tmp,
+  APPDATA: tmp,
+  XDG_DATA_HOME: tmp,
+  OMNI_TOKEN: token,
+  OMNI_TOKEN_FILE: undefined,
+}
+const app = path.join(
+  tmp,
+  process.platform === 'darwin' ? 'Library/Application Support' : '',
+  'org.omnilibrary.desktop',
+)
+mkdirSync(app, { recursive: true })
+const policy = path.join(app, 'mcp-enabled.json')
 const server = spawn(path.resolve('target/release/omni-server'), [], {
   env: {
     ...env,
@@ -56,7 +70,7 @@ async function mcp(args, run) {
     const tools = (await request('tools/list')).result.tools
     assert.equal(new Set(tools.map((t) => t.name)).size, tools.length)
     assert(tools.every((t) => t.inputSchema.additionalProperties === false))
-    await run(tools, async (name, args = {}) => request('tools/call', { name, arguments: args }))
+    await run(tools, async (name, args = {}) => request('tools/call', { name, arguments: args }), request)
   } finally {
     proc.stdin.end()
     assert.equal((await done)[0], 0)
@@ -150,7 +164,16 @@ try {
     assert.equal(trash.length, 1)
     call('restore-edition', { shelf: 'main', trash_id: trash[0].trashID })
     assert.equal(call('detail', book).editions.total, 1)
-    await mcp(options, async (tools, invoke) => {
+    await mcp(options, async (tools, invoke, request) => {
+      writeFileSync(policy, 'false')
+      assert.equal((await request('tools/list')).error.code, -32001)
+      assert.equal((await invoke('search', {})).error.code, -32001)
+      assert.equal((await invoke('delete', { shelf, id, confirm: id })).error.code, -32001)
+      assert.throws(() => cli(options, 'mcp'), /MCP 已关闭/)
+      assert.equal(cli(options, 'spaces').length, 1)
+      writeFileSync(policy, 'invalid')
+      assert.equal((await invoke('spaces')).error.code, -32001)
+      writeFileSync(policy, 'true')
       assert(tools.find((t) => t.name === 'delete').annotations.destructiveHint)
       assert(
         !tools.some((t) => t.name === 'import' || t.name === 'new_book' || t.inputSchema.properties.path),

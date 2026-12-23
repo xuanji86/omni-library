@@ -3,6 +3,14 @@ use omni_core::Result;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 
+// --home and --server choose the target, never the user's MCP access policy.
+pub fn check_access() -> Result<()> {
+    if !omni_core::storage::mcp_access(&crate::backend::default_home()?, None)? {
+        return Err("MCP 已关闭，请在 Omni Library 的本机设置中开启".into());
+    }
+    Ok(())
+}
+
 fn error(id: &Value, code: i32, msg: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":msg}})
 }
@@ -32,6 +40,10 @@ impl Session {
                 self.state = State::Ready
             }
             return None;
+        }
+        // A stdio client can stay connected across a change in Mac settings.
+        if let Err(e) = check_access() {
+            return Some(error(&id, -32001, &e.to_string()));
         }
         let params = msg
             .get_mut("params")

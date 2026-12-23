@@ -146,6 +146,47 @@ async function chooseFiles() {
 export const PrivateContext = createContext<ReturnType<typeof usePrivateSession> | null>(null)
 export const usePrivate = () => useContext(PrivateContext)!
 
+function McpSettings({ t }: { t: T }) {
+  const [enabled, setEnabled] = useState<boolean>()
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  async function access(next?: boolean) {
+    wait(true)
+    fail('')
+    try {
+      setEnabled(await invoke<boolean>('mcp_access', { enabled: next ?? null }))
+    } catch (e) {
+      fail(String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  useEffect(() => {
+    void access()
+  }, [])
+  return (
+    <div className="component-panel">
+      <label className="between">
+        <b>{t('允许 MCP 访问媒体库')}</b>
+        <input
+          type="checkbox"
+          role="switch"
+          {...{ switch: '' }}
+          aria-describedby="mcp-scope"
+          disabled={busy || enabled === undefined}
+          checked={enabled ?? false}
+          onChange={(e) => void access(e.target.checked)}
+        />
+      </label>
+      <p id="mcp-scope">
+        {t('允许这台 Mac 上的 AI 客户端查看、编辑和删除本机普通库及自部署服务器中的内容。')}
+        {t('隐藏库和加密库始终排除。关闭后立即阻止新请求，终端 CLI 不受影响。')}
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
 export function LocalSettings({
   t,
   dirty = false,
@@ -163,6 +204,8 @@ export function LocalSettings({
     <>
       <h3>{t('扩展组件')}</h3>
       <Components t={t} />
+      <h3>MCP</h3>
+      <McpSettings t={t} />
       <h3>{t('本机隐私')}</h3>
       {session.unlocked ? (
         <button type="button" onClick={session.lock}>

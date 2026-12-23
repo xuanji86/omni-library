@@ -98,6 +98,21 @@ fn merge(mut original: Value, patch: &Value) -> Result<Value> {
     }
     Ok(original)
 }
+// Machine-local policy. Keep it out of per-library settings, preference imports and server RPC.
+pub fn mcp_access(app_home: &Path, enabled: Option<bool>) -> Result<bool> {
+    let path = app_home.join("mcp-enabled.json");
+    if let Some(value) = enabled {
+        save(&path, &json!(value))?;
+        return Ok(value);
+    }
+    match fs::File::open(path) {
+        Ok(file) => Ok(serde_json::from_reader(file)?),
+        // Existing CLI installations have no settings file.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn settings(home: &Path) -> Result<Value> {
     let f = home.join("preferences.json");
     if f.exists() {
@@ -307,6 +322,20 @@ pub(crate) fn expand_files(paths: &Value, kind: Option<&str>) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_switch_is_independent_of_library_preferences() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        assert!(mcp_access(home, None)?);
+        for enabled in [false, false, true] {
+            assert_eq!(mcp_access(home, Some(enabled))?, enabled);
+            preferences(home, "settings", json!({"theme": "light"}))?;
+            assert_eq!(mcp_access(home, None)?, enabled);
+        }
+        fs::write(home.join("mcp-enabled.json"), "invalid")?;
+        assert!(mcp_access(home, None).is_err());
+        Ok(())
+    }
     #[test]
     fn external_template_is_https_only() {
         let md5 = "00112233445566778899aabbccddeeff";

@@ -65,6 +65,9 @@ fn run() -> Result<()> {
     if cmd == "mcp" && (space.is_some() || args.peek().is_some()) {
         return Err("mcp 不接受命令参数，请在工具调用中指定 space".into());
     }
+    if cmd == "mcp" {
+        mcp::check_access()?;
+    }
     let backend = if let Some(url) = server {
         Backend::remote(&url)?
     } else {

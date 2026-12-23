@@ -77,6 +77,15 @@ async fn server(
     .map_err(|_| "连接任务中断".to_owned())?
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn mcp_access(
+    all: State<'_, Locations>,
+    enabled: Option<bool>,
+) -> std::result::Result<bool, String> {
+    storage::mcp_access(&all.primary.home, enabled).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn locations(app: tauri::AppHandle, req: Value) -> std::result::Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -444,6 +453,8 @@ pub fn run() {
             nearby::nearby_scan,
             #[cfg(target_os = "macos")]
             plugin::video_plugin,
+            #[cfg(target_os = "macos")]
+            mcp_access,
             locations,
             library,
             jav_metadata,
@@ -723,6 +734,11 @@ fn browser_fixture() -> Result<()> {
                     #[cfg(target_os = "macos")]
                     "private_area" => {
                         vault::fixture(&private, &all.primary.home, args["req"].clone())
+                    }
+                    #[cfg(target_os = "macos")]
+                    "mcp_access" => {
+                        storage::mcp_access(&all.primary.home, args["enabled"].as_bool())
+                            .map(Value::Bool)
                     }
                     #[cfg(target_os = "macos")]
                     "video_plugin" if args["action"] == "status" => {
