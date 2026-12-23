@@ -563,6 +563,8 @@ export function Categories({
   const totals = new Map(active.map((l) => [l.id, l.count ?? 0]))
   for (const w of data?.items ?? []) if (!w.archived) totals.set(w.library, (totals.get(w.library) || 0) + 1)
   const books = active.filter((l) => l.kind === 'book')
+  const itemCount = (n: number) =>
+    n.toLocaleString() + ' ' + (n === 1 && document.documentElement.lang === 'en' ? 'item' : t('项'))
   const categories = types.map((kind, i) => {
     const [label, Icon] = kinds[kind]
     const total = active.reduce((sum, l) => sum + (l.kind === kind ? (totals.get(l.id) ?? 0) : 0), 0)
@@ -647,16 +649,14 @@ export function Categories({
                 className={style}
                 onClick={open}
                 aria-label={label}
-                aria-description={count.toLocaleString() + ' ' + t('项')}
+                aria-description={itemCount(count)}
               >
                 <span className="place-art">
                   <Icon />
                 </span>
                 <span>
                   <strong>{label}</strong>
-                  <small>
-                    {count.toLocaleString()} {t('项')}
-                  </small>
+                  <small>{itemCount(count)}</small>
                 </span>
                 <ChevronRight className="type-next" />
               </button>

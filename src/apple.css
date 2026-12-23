@@ -637,3 +637,28 @@ html.ios .ab-player button.primary {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Keep long category names intact when the count would squeeze the label. */
+@media (max-width: 375px) {
+  html.ios .type-grid > button {
+    grid-template-columns: 36px minmax(0, 1fr) 16px;
+    row-gap: 2px;
+  }
+  html.ios .type-grid > button .place-art {
+    grid-area: 1/1/3/2;
+  }
+  html.ios .type-grid > button small {
+    grid-area: 2/2;
+    font-size: max(13px, 0.8rem);
+  }
+  html.ios .type-grid > button .type-next {
+    grid-area: 1/3/3/4;
+  }
+  html.iphone .mh-actions .import-label {
+    display: none;
+  }
+}
+html.ios .mh-hero button {
+  display: inline-flex;
+  white-space: normal;
+}

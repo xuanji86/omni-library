@@ -279,6 +279,8 @@ function Wall({
                   const secret = 'privateFile' in w
                   const shelf = shelves.get(w.library)!
                   const name = secret ? t('加密存储区') : shelf.name
+                  const chapters =
+                    !secret && shelf.kind === 'audiobook' ? new Set(w.assets.map((a) => a.chapter)).size : 0
                   const resumeTitle =
                     ios && !secret && !shelf.hidden && shelf.kind === 'audiobook' && w.resume && !w.finished
                       ? w.assets.find((a) => a.id === w.resume)?.chapterTitle?.trim()
@@ -327,7 +329,14 @@ function Wall({
                               ? (w.sourceMissing ? '来源已移除' : '仅目录') + (w.year ? ' · ' + w.year : '')
                               : shelf.kind === 'audiobook'
                                 ? resumeTitle ||
-                                  [new Set(w.assets.map((a) => a.chapter)).size + ' ' + t('章节'), w.creator]
+                                  [
+                                    chapters +
+                                      ' ' +
+                                      (document.documentElement.lang === 'en' && chapters !== 1
+                                        ? 'Chapters'
+                                        : t('章节')),
+                                    w.creator,
+                                  ]
                                     .filter(Boolean)
                                     .join(' · ')
                                 : [w.creator, w.year].filter(Boolean).join(' · ') || shelf.name}
@@ -1462,9 +1471,9 @@ export function Hub({
             </button>
           )}
           {media && (
-            <button onClick={() => selectFiles()}>
+            <button onClick={() => selectFiles()} aria-label={t('导入媒体')} title={t('导入媒体')}>
               <Plus />
-              {t('导入媒体')}
+              <span className="import-label">{t('导入媒体')}</span>
             </button>
           )}
           {inPrivate && (
