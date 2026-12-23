@@ -73,7 +73,7 @@
   position: relative;
 }
 .location-card,
-.type-card {
+.type-grid > button {
   background: var(--panel);
   border: 1px solid var(--rule);
   border-radius: 17px;
@@ -109,7 +109,7 @@
   stroke-width: 1.65;
 }
 .location-card strong,
-.type-card strong {
+.type-grid > button strong {
   font-size: 18px;
   line-height: 1.3;
   font-weight: 600;
@@ -120,7 +120,7 @@
   margin-top: 20px;
 }
 .location-card small,
-.type-card small {
+.type-grid > button small {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -139,7 +139,7 @@
   background: light-dark(#43825d, #80bb8e);
 }
 .location-card:hover:not(:disabled),
-.type-card:hover:not(:disabled) {
+.type-grid > button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--tone) 60%, var(--rule));
   background: color-mix(in srgb, var(--tone) 7%, var(--panel));
 }
@@ -183,14 +183,14 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
-.type-card {
+.type-grid > button {
   display: flex;
   align-items: center;
   gap: 15px;
   padding: 25px 18px;
   min-height: 119px;
 }
-.type-card small {
+.type-grid > button small {
   margin-top: 6px;
   font-variant-numeric: tabular-nums;
 }
@@ -240,7 +240,7 @@
   .place-bar {
     padding: 0 12px;
   }
-  .type-card {
+  .type-grid > button {
     padding: 17px 12px;
     gap: 9px;
   }
@@ -252,7 +252,7 @@
   .location-grid {
     grid-template-columns: 1fr;
   }
-  .type-card {
+  .type-grid > button {
     display: grid;
   }
   .place-heading {

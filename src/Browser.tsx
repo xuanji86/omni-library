@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Snapshot, Work } from './api'
-import { Cover, ToolbarNavigation } from './ui'
+import { Cover, ToolbarNavigation, useLibrarySidebar } from './ui'
 import {
   all,
   gridPlan,
@@ -524,7 +524,7 @@ type Menu = 'sort' | 'manage' | 'more' | { x: number; y: number; book: Work }
 export function Browser(p: Props) {
   const { works, settings, shelf, trash, languages } = p.data
   const t = translator(settings.locale)
-  const [side, showSide] = useState(innerWidth > 850)
+  const [side, showSide] = useLibrarySidebar()
   const [menu, pop] = useState<Menu | null>(null)
   const mode = modes.find(([name]) => name === settings.layout)?.[0] || 'grid'
   const [f, set] = useState<Filters>(() => homeFilters(settings, works))
@@ -546,11 +546,11 @@ export function Browser(p: Props) {
     notify.current(result.rows)
   }, [result.rows])
   function choose(id: number | null) {
-    if (innerWidth <= 850) showSide(false)
+    if (iphone || innerWidth <= 850) showSide(false)
     p.select(id)
   }
   function display(name: string) {
-    if (innerWidth <= 850) showSide(false)
+    if (iphone || innerWidth <= 850) showSide(false)
     p.panel(name)
   }
   function apply(next: Filters, typing = false) {
@@ -725,6 +725,7 @@ export function Browser(p: Props) {
           side={side}
           toggle={() => showSide(!side)}
           backLabel={t('返回上一级')}
+          closeDetail={p.selected !== null ? () => choose(null) : undefined}
           back={() => display('hub')}
           place={p.locationName}
           title={t(p.bookName)}

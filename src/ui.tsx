@@ -1,9 +1,37 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ArrowLeft, BookOpen, ChevronLeft, PanelLeft, X } from 'lucide-react'
-import { ios } from './connection'
+import { apple, ios, iphone } from './connection'
+import { translator } from './i18n'
 import { coverUrl, Library, usePlace } from './api'
 
 export const BackIcon = ios ? ChevronLeft : ArrowLeft
+
+// iPhones use an overlay even in wide landscape. Keep these breakpoints
+// aligned with the sidebar and inspector rules in browser.css and ios.css.
+function breakpoint(width: number) {
+  const query = matchMedia(`(max-width: ${width}px)`)
+  const initial = query.matches
+  function subscribe(update: () => void) {
+    if (!apple || iphone) return () => {}
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }
+  return () => useSyncExternalStore(subscribe, () => iphone || (apple ? query.matches : initial))
+}
+const useDrawer = breakpoint(850)
+const useOverlayDetail = breakpoint(980)
+
+// A drawer must not open on resize or overwrite the wide-window preference.
+export function useLibrarySidebar() {
+  const narrow = useDrawer()
+  const pinned = useState(true)
+  const overlay = useState(false)
+  const [, show] = overlay
+  useEffect(() => {
+    if (!narrow) show(false)
+  }, [narrow, show])
+  return narrow ? overlay : pinned
+}
 
 export function ToolbarNavigation({
   t,
@@ -11,6 +39,7 @@ export function ToolbarNavigation({
   toggle,
   back,
   backLabel,
+  closeDetail,
   busy,
   place,
   title,
@@ -20,19 +49,53 @@ export function ToolbarNavigation({
   toggle: () => void
   back: () => void
   backLabel: string
+  closeDetail?: () => void
   busy?: boolean
   place: string
   title: string
 }) {
+  // On compact screens Back dismisses the top overlay before leaving the library.
+  const compact = useOverlayDetail()
+  const drawer = useDrawer() && side
+  const dismiss = ios && (drawer ? toggle : compact && closeDetail)
+  const label = dismiss ? t('返回') : backLabel
+  useEffect(() => {
+    if (!apple) return
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
+      if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        toggle()
+      } else if (e.key === 'Escape' && drawer) {
+        e.preventDefault()
+        toggle()
+      } else if (
+        e.key === 'Escape' &&
+        closeDetail &&
+        !(e.target as HTMLElement).closest?.('input, textarea, select')
+      ) {
+        e.preventDefault()
+        closeDetail()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [drawer, toggle, closeDetail])
   return (
     <>
       <div className="ob-leading" data-tauri-drag-region>
-        <button aria-label={t(side ? '隐藏边栏' : '显示边栏')} title={t('切换边栏')} onClick={toggle}>
+        <button
+          aria-label={t(side ? '隐藏边栏' : '显示边栏')}
+          title={t('切换边栏') + (apple ? '  ⌃⌘S' : '')}
+          aria-expanded={side}
+          aria-keyshortcuts={apple ? 'Control+Meta+S' : undefined}
+          onClick={toggle}
+        >
           <PanelLeft />
         </button>
       </div>
       <div className="ob-capsule">
-        <button aria-label={backLabel} title={backLabel} disabled={busy} data-ios-back onClick={back}>
+        <button aria-label={label} title={label} disabled={busy} data-ios-back onClick={dismiss || back}>
           <BackIcon />
         </button>
       </div>
@@ -56,10 +119,12 @@ export function Modal({
   children: ReactNode
   wide?: boolean
 }) {
+  const t = translator(document.documentElement.lang === 'en' ? 'en' : 'zh')
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = ref.current!
     el.showModal()
+    if (ios && document.activeElement?.classList.contains('close')) el.focus()
     return () => el.close()
   }, [])
   return (
@@ -75,7 +140,7 @@ export function Modal({
     >
       <header className="between modal-head">
         <h2>{title}</h2>
-        <button type="button" className="close" onClick={close} aria-label="关闭">
+        <button type="button" className="close" onClick={close} aria-label={t('关闭')}>
           <X size={15} />
         </button>
       </header>

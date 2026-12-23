@@ -116,7 +116,7 @@ export function ToolbarSearch({
   return (
     <div className="phone-find-open">
       {input}
-      <button type="button" className="find-done" onClick={dismiss}>
+      <button type="button" className="find-done" data-ios-back onClick={dismiss}>
         {t('完成')}
       </button>
     </div>

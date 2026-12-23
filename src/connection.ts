@@ -7,6 +7,7 @@ export const ios =
   desktop &&
   (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1))
+export const apple = ios || (desktop && navigator.platform.includes('Mac'))
 export const iphone = ios && /iPhone|iPod/.test(navigator.userAgent)
 export let remote: string | null = null
 export let pairedMac = false

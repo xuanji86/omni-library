@@ -36,5 +36,18 @@
   "类型": "Genres",
   "标签": "Tags",
   "自定义标签": "Custom tags",
-  "多个标签用逗号或顿号分隔": "Separate tags with commas"
+  "多个标签用逗号或顿号分隔": "Separate tags with commas",
+  "我的设备": "My Devices",
+  "局域网共享": "Local Network Sharing",
+  "添加 Tailscale 设备": "Add Tailscale device",
+  "正在查找设备…": "Looking for devices…",
+  "未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。": "No devices found. Turn on sharing on your Mac or add a Tailscale device.",
+  "轻点配对": "Tap to pair",
+  "已配对": "Paired",
+  "局域网": "Local network",
+  "正在检测…": "Checking…",
+  "离线 · 轻点重试": "Offline · Tap to retry",
+  "管理": "Manage",
+  "批量管理": "Manage items",
+  "影视数据包": "Video catalogs"
 }

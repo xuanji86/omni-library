@@ -5,7 +5,7 @@ export function adoptTouch() {
   root.classList.add('ios')
   document
     .querySelector('meta[name=viewport]')
-    ?.setAttribute('content', 'width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover')
+    ?.setAttribute('content', 'width=device-width,initial-scale=1,viewport-fit=cover')
 
   // A tapped control would keep its hover look. Drop hover selectors,
   // including from stylesheets that load later.
@@ -43,9 +43,9 @@ export function adoptTouch() {
       origin = undefined
       if (e.touches.length !== 1) return
       const { clientX: x, clientY: y } = e.touches[0]
-      origin = { x, y }
       const target = e.target as Element
       if (target.closest('input, textarea, select, [contenteditable], video, audio')) return
+      origin = { x, y }
       start = {
         x,
         y,

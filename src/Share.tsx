@@ -7,6 +7,7 @@ import { Laptop, LockKeyhole, LockKeyholeOpen, MoreHorizontal, Wifi } from 'luci
 import { useEffect, useRef, useState } from 'react'
 import { ios, privacy, remote, pairedMac } from './connection'
 import { FilmPreview, type FilmPlan, type Decisions } from './FilmPackages'
+import { translator } from './i18n'
 import { deviceChecks } from './deviceChecks'
 import { size } from './api'
 import { Modal } from './ui'
@@ -23,14 +24,15 @@ type Status = {
 const share = (req: object) => invoke<Status>('share', { req })
 
 export function ShareButton() {
+  const t = translator(document.documentElement.lang)
   const [open, show] = useState(false)
   return (
     <>
-      <button onClick={() => show(true)} title="局域网共享" aria-label="局域网共享">
+      <button onClick={() => show(true)} title={t('局域网共享')} aria-label={t('局域网共享')}>
         <Wifi />
       </button>
       {open && (
-        <Modal title="局域网共享" close={() => show(false)}>
+        <Modal title={t('局域网共享')} close={() => show(false)}>
           <ShareSettings />
         </Modal>
       )}
@@ -364,6 +366,7 @@ export function CatalogInbox() {
 }
 
 export function NearbyMacs() {
+  const t = translator(document.documentElement.lang)
   const [list, set] = useState<Found>()
   const [error, fail] = useState('')
   const [pairing, show] = useState<{ name: string; code: string; request: string }>()
@@ -506,7 +509,7 @@ export function NearbyMacs() {
   return (
     <section className="nearby">
       <div className="between device-head">
-        <h2>我的设备</h2>
+        <h2>{t('我的设备')}</h2>
         <button
           disabled={!!busy}
           onClick={() => {
@@ -514,25 +517,38 @@ export function NearbyMacs() {
             edit(true)
           }}
         >
-          添加 Tailscale 设备
+          {t('添加 Tailscale 设备')}
         </button>
       </div>
       {notice && <p role="status">{notice}</p>}
       {!manual && !menu && error && <p role="alert">{error}</p>}
       {!macs.length && !error && (
         <small>
-          {!list || list.searching ? '正在查找设备…' : '未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。'}
+          {t(
+            !list || list.searching
+              ? '正在查找设备…'
+              : '未发现设备。请开启 Mac 共享，或通过 Tailscale 添加。',
+          )}
         </small>
       )}
       <div className="location-grid">
         {macs.map((m) => {
           const paired = list!.paired.includes(m)
+          const status =
+            busy === m.fingerprint
+              ? t('正在连接…')
+              : !paired
+                ? t('轻点配对')
+                : m.via
+                  ? t('已配对') + ' · ' + t(m.via)
+                  : t(m.via === undefined ? '正在检测…' : '离线 · 轻点重试')
           return (
             <div className="location-slot" key={m.fingerprint}>
               <button
                 className="location-card tone-cloud"
                 disabled={!!busy}
                 aria-label={m.name}
+                aria-description={status}
                 onClick={() => void (paired ? connect(m) : pair(m))}
               >
                 <span className="place-art">
@@ -544,21 +560,13 @@ export function NearbyMacs() {
                 </strong>
                 <small>
                   <i className={!paired || m.via ? 'online' : ''} />
-                  {busy === m.fingerprint
-                    ? '正在连接…'
-                    : paired
-                      ? m.via
-                        ? '已配对 · ' + m.via
-                        : m.via === undefined
-                          ? '正在检测…'
-                          : '离线 · 轻点重试'
-                      : '轻点配对'}
+                  {status}
                 </small>
               </button>
               {paired && (
                 <button
                   className="place-more"
-                  aria-label={'管理 ' + m.name}
+                  aria-label={t('管理') + ' ' + m.name}
                   disabled={!!busy}
                   onClick={() => {
                     fail('')

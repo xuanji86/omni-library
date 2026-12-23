@@ -1,5 +1,16 @@
 import { PlaybackPlace, playingAt, stopPlayback } from './Playback'
-import { desktop, ios, remote, initialize, disconnect, selectSpace, picked, forgetFiles } from './connection'
+import {
+  apple,
+  desktop,
+  ios,
+  iphone,
+  remote,
+  initialize,
+  disconnect,
+  selectSpace,
+  picked,
+  forgetFiles,
+} from './connection'
 import { useUpdates, UpdatePrompt } from './Updates'
 import { ConnectionPanel } from './ConnectionPanel'
 import { listen } from '@tauri-apps/api/event'
@@ -40,6 +51,7 @@ import { macPlayer } from './Cinema'
 import { Start, Categories, locations, type Visit } from './Places'
 import { PlaceContext, useApi } from './api'
 import { Hub, type HubView, type Kind, type Data, type BookRoute } from './Hub'
+import './apple.css'
 function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse: () => void }) {
   const { api, library } = useLibrary()
   const vault = usePrivate()
@@ -702,6 +714,8 @@ try {
 } catch {
   /* fall back to the bundled theme */
 }
+if (apple) document.documentElement.classList.add('apple')
+if (iphone) document.documentElement.classList.add('iphone')
 if (ios) adoptTouch()
 const root = createRoot(document.getElementById('root')!)
 initialize().then(

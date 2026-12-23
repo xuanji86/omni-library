@@ -169,7 +169,7 @@ export function Inspector({
           {t('下一本')}
         </button>
         <div className="grow" />
-        <button className="close" title={t('关闭详情')} onClick={close}>
+        <button className="close" aria-label={t('关闭详情')} title={t('关闭详情')} onClick={close}>
           <X />
         </button>
       </div>

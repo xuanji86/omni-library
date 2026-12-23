@@ -23,6 +23,7 @@ import {
   Clapperboard,
   Download,
   Folder,
+  Ellipsis,
   Headphones,
   Images,
   LayoutGrid,
@@ -41,8 +42,19 @@ import {
   X,
 } from 'lucide-react'
 import { useApi, usePlace, confirm, open, save, size, type Snapshot } from './api'
-import { desktop, ios, iphone, mediaFile, mediaURL, remote, stream, forgetFiles, picked } from './connection'
-import { Cover, Modal, ToolbarNavigation } from './ui'
+import {
+  apple,
+  desktop,
+  ios,
+  iphone,
+  mediaFile,
+  mediaURL,
+  remote,
+  stream,
+  forgetFiles,
+  picked,
+} from './connection'
+import { Cover, Modal, ToolbarNavigation, useLibrarySidebar } from './ui'
 import { gridPlan, visibleRows } from './query'
 import { translator } from './i18n'
 import './hub.css'
@@ -191,6 +203,7 @@ function Art({ w, shelf, big = false }: { w: Item; shelf: Shelf; big?: boolean }
 }
 function Wall({
   items,
+  heading,
   shelves,
   square,
   compact,
@@ -202,6 +215,7 @@ function Wall({
 }: {
   view: HubView
   items: Row[]
+  heading: string
   shelves: Map<string, Shelf>
   square: boolean
   compact: boolean
@@ -227,10 +241,10 @@ function Wall({
     resize.observe(el)
     return () => resize.disconnect()
   }, [])
-  const plan = useMemo(
-    () => gridPlan(items, true, bounds[0], compact ? 'list' : 'grid', 144, 24, square ? 1 : 1.5),
-    [items, bounds, compact, square],
-  )
+  const plan = useMemo(() => {
+    const grouped = !apple || items.some((w) => w.series !== heading)
+    return gridPlan(items, grouped, bounds[0], compact ? 'list' : 'grid', 144, 24, square ? 1 : 1.5)
+  }, [items, bounds, compact, square, heading])
   return (
     <div
       ref={pane}
@@ -475,11 +489,12 @@ export function Hub({
   const [data, set] = useState<Data>({ libraries: [], items: [] })
   const vault = usePrivate()
   const unlocked = vault.unlocked
+  const [side, sidebar] = useLibrarySidebar()
+  const [more, showMore] = useState(false)
   const [shelf, filter] = useState(view.shelf),
     [kind, byKind] = useState<Kind | ''>(category || view.kind),
     [favorites, starred] = useState(view.favorites)
   const [query, search] = useState(view.query),
-    [side, sidebar] = useState(innerWidth > 850),
     [compact, layout] = useState(view.compact)
   const [actor, person] = useState<{ actor: string; origin: Item }>()
   const [selected, select] = useState(() => view.focus || ''),
@@ -697,7 +712,7 @@ export function Hub({
     search('')
     select('')
     version('')
-    if (innerWidth <= 850) sidebar(false)
+    if (iphone || innerWidth <= 850) sidebar(false)
   }
   useLayoutEffect(() => {
     if (unlocked) {
@@ -1075,6 +1090,141 @@ export function Hub({
     view.scroll = document.querySelector('.mh .ob-scroll')?.scrollTop ?? 0
   }
   const title = category ? t(kinds[category][0]) : t('全部媒体')
+  const heading = inPrivate
+    ? privateName
+    : current?.name || t(kind ? kinds[kind][0] : favorites ? '我的收藏' : '全部媒体')
+  const newShelf = (
+    <button
+      aria-label={t(inPrivate ? '选择媒体文件…' : '新建库')}
+      title={t(inPrivate ? '导入加密副本' : '新建库')}
+      disabled={inPrivate && vault.busy}
+      onClick={() => (inPrivate ? void vault.add() : add(kind && kind !== 'index' ? kind : 'book'))}
+    >
+      <Plus />
+      {ios && t(inPrivate ? '选择媒体文件…' : '新建库')}
+    </button>
+  )
+  const refreshButton = (
+    <button
+      aria-label={t('刷新媒体库')}
+      title={t('刷新媒体库')}
+      disabled={busy}
+      onClick={() =>
+        run(async () => {
+          await reload()
+        })
+      }
+    >
+      <RefreshCw />
+    </button>
+  )
+  const management = (
+    <>
+      {desktop &&
+        !remote &&
+        !inPrivate &&
+        !paired &&
+        (!category || category === 'movie' || category === 'episode') && (
+          <button disabled={busy} onClick={() => showPackages(true)}>
+            {ios && <Clapperboard />}
+            {t('影视数据包')}
+          </button>
+        )}
+      {media && current && (
+        <button disabled={busy} onClick={() => panel({ shelf: current })}>
+          <Settings2 />
+          {t('批量管理')}
+        </button>
+      )}
+      {movieJobs.length > 0 && (
+        <button onClick={() => showBatch({ jobs: movieJobs, auto: false })} disabled={busy}>
+          <ScanSearch />
+          {t('批量刮削影片')}
+        </button>
+      )}
+      {current && local && (
+        <button
+          disabled={busy}
+          onClick={() => visibility(current)}
+          title={t('隐藏只限制应用内访问，不会移动或加密文件。')}
+        >
+          <LockKeyhole />
+          {t(current.hidden ? '取消隐藏' : '隐藏此库')}
+        </button>
+      )}
+      {current?.kind === 'book' && (
+        <>
+          <button onClick={publish}>
+            <Rss />
+            {t('制作索引')}
+          </button>
+          <button onClick={() => openBook({ id: current.id, name: current.name })}>
+            {t('进入媒体库')}
+            <ChevronRight />
+          </button>
+        </>
+      )}
+    </>
+  )
+  const shelfActions = (
+    <>
+      {current?.kind === 'index' && (
+        <>
+          <small>#{current.seq}</small>
+          <button
+            onClick={() =>
+              run(async () => {
+                if (await confirm(t('取消订阅将移除索引条目和地址，已入藏文件不变。仍保留版本检查点。'))) {
+                  await api('index', { action: 'unsubscribe', id: shelf })
+                  reset()
+                  await reload()
+                }
+              })
+            }
+          >
+            {t('取消订阅')}
+          </button>
+          <button
+            onClick={() =>
+              run(async () => {
+                await api('index', { action: current.paused ? 'resume' : 'pause', id: shelf })
+                await reload()
+              })
+            }
+          >
+            {t(current.paused ? '恢复订阅' : '暂停更新')}
+          </button>
+          {current.online && (
+            <button disabled={current.paused} onClick={() => inspect(shelf)}>
+              {t('检查索引更新')}
+            </button>
+          )}
+        </>
+      )}
+      {current && (
+        <>
+          <button aria-label={t('重命名')} title={t('重命名')} onClick={() => start('rename')}>
+            {ios ? <Pencil /> : <Settings2 />}
+            {ios && t('重命名')}
+          </button>
+          {current.id !== 'main' && (
+            <button
+              className="archive-library"
+              aria-label={t('归档此库')}
+              title={t('归档此库')}
+              onClick={async () => {
+                if (await confirm(t('归档会隐藏此库并保留文件和记录。可从已归档中恢复。')))
+                  toggleShelf(current.id, true)
+              }}
+            >
+              <Archive />
+              {ios && t('归档此库')}
+            </button>
+          )}
+        </>
+      )}
+    </>
+  )
   return (
     <div className={'omni-browser mh' + (side ? ' ob-side' : '') + (work || privateFile ? ' ob-detail' : '')}>
       <header className="ob-toolbar" data-tauri-drag-region>
@@ -1083,6 +1233,7 @@ export function Hub({
           side={side}
           toggle={() => sidebar(!side)}
           backLabel={t('返回资源类型')}
+          closeDetail={work || privateFile ? () => select('') : undefined}
           busy={busy}
           back={() => {
             remember()
@@ -1109,11 +1260,7 @@ export function Hub({
             {t('立即锁定')}
           </button>
         )}
-        {iphone ? (
-          <button aria-label={t(compact ? '网格' : '列表')} onClick={() => layout(!compact)}>
-            {compact ? <LayoutGrid /> : <List />}
-          </button>
-        ) : (
+        {!iphone && (
           <div className="ob-capsule">
             <button aria-pressed={!compact} title={t('网格')} onClick={() => layout(false)}>
               <LayoutGrid />
@@ -1124,26 +1271,14 @@ export function Hub({
           </div>
         )}
         <div className="ob-capsule">
-          <button
-            aria-label={t(inPrivate ? '选择媒体文件…' : '新建库')}
-            title={t(inPrivate ? '导入加密副本' : '新建库')}
-            disabled={inPrivate && vault.busy}
-            onClick={() => (inPrivate ? void vault.add() : add(kind && kind !== 'index' ? kind : 'book'))}
-          >
-            <Plus />
-          </button>
-          <button
-            aria-label={t('刷新媒体库')}
-            title={t('刷新媒体库')}
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await reload()
-              })
-            }
-          >
-            <RefreshCw />
-          </button>
+          {ios ? (
+            <button aria-label={t('更多')} aria-expanded={more} onClick={() => showMore(true)}>
+              <Ellipsis />
+            </button>
+          ) : (
+            newShelf
+          )}
+          {!iphone && refreshButton}
         </div>
         <ToolbarSearch
           label={t('跨库搜索')}
@@ -1161,6 +1296,20 @@ export function Hub({
           }}
         />
       </header>
+      {ios && more && (
+        <Modal title={t('更多')} close={() => showMore(false)}>
+          <div
+            className="library-actions"
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('button')) showMore(false)
+            }}
+          >
+            {newShelf}
+            {management}
+            {shelfActions}
+          </div>
+        </Modal>
+      )}
       {prompt && <Password t={t} close={() => authorize(undefined)} onUnlock={prompt.then} />}
       {extensions && (
         <Modal title={t('本机设置')} close={() => manageExtensions(false)}>
@@ -1274,12 +1423,12 @@ export function Hub({
       )}
       <main className="ob-main">
         <div className="mh-actions">
-          <b>
-            {inPrivate
-              ? privateName
-              : current?.name || t(kind ? kinds[kind][0] : favorites ? '我的收藏' : '全部媒体')}
-          </b>
-          <small>{wall.length}</small>
+          {!(iphone && query) && (
+            <>
+              <b>{heading}</b>
+              <small>{wall.length}</small>
+            </>
+          )}
           {iphone && query && (
             <button
               className="phone-query"
@@ -1294,49 +1443,15 @@ export function Hub({
             </button>
           )}
           <span className="grow" />
-          {desktop &&
-            !remote &&
-            !inPrivate &&
-            !paired &&
-            (!category || category === 'movie' || category === 'episode') && (
-              <button disabled={busy} onClick={() => showPackages(true)}>
-                影视数据包
-              </button>
-            )}
-          {media && current && (
-            <button disabled={busy} onClick={() => panel({ shelf: current })}>
-              <Settings2 />
-              批量管理
-            </button>
-          )}
-          {movieJobs.length > 0 && (
-            <button onClick={() => showBatch({ jobs: movieJobs, auto: false })} disabled={busy}>
-              <ScanSearch />
-              {t('批量刮削影片')}
-            </button>
-          )}
-          {current && local && (
-            <button
-              disabled={busy}
-              onClick={() => visibility(current)}
-              title={t('隐藏只限制应用内访问，不会移动或加密文件。')}
-            >
-              <LockKeyhole />
-              {t(current.hidden ? '取消隐藏' : '隐藏此库')}
-            </button>
-          )}
-          {current?.kind === 'book' && (
+          {iphone && (
             <>
-              <button onClick={publish}>
-                <Rss />
-                {t('制作索引')}
+              <button aria-label={t(compact ? '网格' : '列表')} onClick={() => layout(!compact)}>
+                {compact ? <LayoutGrid /> : <List />}
               </button>
-              <button onClick={() => openBook({ id: current.id, name: current.name })}>
-                {t('进入媒体库')}
-                <ChevronRight />
-              </button>
+              {refreshButton}
             </>
           )}
+          {!ios && management}
           {media && !ios && (
             <button
               onClick={() => selectFiles(false, true)}
@@ -1352,41 +1467,6 @@ export function Hub({
               {t('导入媒体')}
             </button>
           )}
-          {current?.kind === 'index' && (
-            <>
-              <small>#{current.seq}</small>
-              <button
-                onClick={() =>
-                  run(async () => {
-                    if (
-                      await confirm(t('取消订阅将移除索引条目和地址，已入藏文件不变。仍保留版本检查点。'))
-                    ) {
-                      await api('index', { action: 'unsubscribe', id: shelf })
-                      reset()
-                      await reload()
-                    }
-                  })
-                }
-              >
-                {t('取消订阅')}
-              </button>
-              <button
-                onClick={() =>
-                  run(async () => {
-                    await api('index', { action: current.paused ? 'resume' : 'pause', id: shelf })
-                    await reload()
-                  })
-                }
-              >
-                {t(current.paused ? '恢复订阅' : '暂停更新')}
-              </button>
-              {current.online && (
-                <button disabled={current.paused} onClick={() => inspect(shelf)}>
-                  {t('检查索引更新')}
-                </button>
-              )}
-            </>
-          )}
           {inPrivate && (
             <button disabled={vault.busy} onClick={() => void vault.add()}>
               <Plus />
@@ -1399,25 +1479,7 @@ export function Hub({
               {t(kind === 'index' ? '订阅索引' : '新建库')}
             </button>
           )}
-          {current && (
-            <>
-              <button aria-label={t('重命名')} title={t('重命名')} onClick={() => start('rename')}>
-                <Settings2 />
-              </button>
-              {current.id !== 'main' && (
-                <button
-                  aria-label={t('归档此库')}
-                  title={t('归档此库')}
-                  onClick={async () => {
-                    if (await confirm(t('归档会隐藏此库并保留文件和记录。可从已归档中恢复。')))
-                      toggleShelf(current.id, true)
-                  }}
-                >
-                  <Archive />
-                </button>
-              )}
-            </>
-          )}
+          {!ios && shelfActions}
         </div>
         {filtering && <FilterChips value={films} change={applyFilms} />}
         {current?.kind === 'index' && (
@@ -1429,6 +1491,7 @@ export function Hub({
           <div className="mh-status" role={error ? 'alert' : 'status'}>
             {error || status}
             <button
+              aria-label={t('关闭')}
               onClick={() => {
                 warn('')
                 report('')
@@ -1441,7 +1504,7 @@ export function Hub({
         {vault.error && (
           <div className="mh-status" role="alert">
             {vault.error}
-            <button onClick={vault.dismiss}>
+            <button aria-label={t('关闭')} onClick={vault.dismiss}>
               <X />
             </button>
           </div>
@@ -1454,6 +1517,7 @@ export function Hub({
             key={shelf + ':' + kind + ':' + query + ':' + favorites + compact + JSON.stringify(films)}
             view={view}
             items={wall}
+            heading={heading}
             shelves={shelves}
             square={!!shownKind && audio(shownKind)}
             compact={compact}
@@ -1535,7 +1599,12 @@ export function Hub({
             <small className="grow">
               {t(kinds[lib.kind][0])} · {lib.name}
             </small>
-            <button title={t('关闭详情')} className="close" onClick={() => select('')}>
+            <button
+              aria-label={t('关闭详情')}
+              title={t('关闭详情')}
+              className="close"
+              onClick={() => select('')}
+            >
               <X />
             </button>
           </div>

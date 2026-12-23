@@ -1,0 +1,639 @@
+/* Shared native Apple surfaces. The user's theme and custom media accent
+   remain independent of the system action and focus colors. */
+html.apple {
+  --bg: light-dark(#fff, #141416);
+  --panel: light-dark(#f5f5f7, #202023);
+  --ink: light-dark(#1c1c1e, #f5f5f7);
+  --sub: light-dark(#5c5c64, #b9b9c2);
+  --rule: light-dark(#34343c24, #e9e9ff24);
+  --control: light-dark(#74748017, #bdbdd520);
+  --grouped: light-dark(#f2f2f7, #101012);
+  --surface: light-dark(#fff, #27272a);
+  --tint: light-dark(#005fc8, #72b7ff);
+  --wash: light-dark(#007aff16, #409cff2b);
+  --action: light-dark(#0066d6, #0b64ce);
+  --shadow: 0 1px 2px #15152709, 0 4px 16px #15152706;
+}
+html.apple :focus-visible,
+html.apple .ob-toolbar :focus-visible,
+html.apple .ob-sidebar :focus-visible,
+html.apple .ob-main :focus-visible {
+  outline: 3px solid var(--tint);
+  outline-offset: 2px;
+}
+html.apple button.primary,
+html.apple .connection button[type='submit'] {
+  color: white;
+  background: var(--action);
+  border-radius: 9px;
+}
+html.apple .ob-chips button.primary {
+  background: var(--ink);
+  color: var(--bg);
+}
+html.apple .place-page {
+  background: var(--grouped);
+}
+html.apple .place-bar {
+  background: color-mix(in srgb, var(--grouped) 84%, transparent);
+  backdrop-filter: saturate(160%) blur(24px);
+  border: 0;
+  gap: 6px;
+}
+html.apple .place-bar button {
+  background: transparent;
+  padding-inline: 10px;
+  border-radius: 18px;
+  min-height: 32px;
+}
+html.apple .place-bar svg.lucide {
+  width: 18px;
+  height: 18px;
+}
+html.apple .place-heading {
+  margin-bottom: 24px;
+  align-items: center;
+}
+html.apple .place-heading h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.22;
+}
+html.apple .place-heading p {
+  margin-top: 6px;
+}
+html.apple .place-body {
+  max-width: 960px;
+}
+html.apple .place-start .place-body {
+  max-width: 620px;
+}
+html.apple .place-logo {
+  display: none;
+}
+@media (min-width: 671px) {
+  html.apple .place-body {
+    margin-block: clamp(36px, 9vh, 108px) 48px;
+  }
+  html.apple .place-start .place-heading {
+    justify-content: center;
+    text-align: center;
+    margin-bottom: 30px;
+  }
+  html.apple .place-start .place-brand img {
+    display: none;
+  }
+  html.apple .place-logo {
+    display: block;
+    width: 80px;
+    margin: 0 auto 16px;
+    filter: drop-shadow(0 4px 6px #0002);
+  }
+}
+
+/* One row per place keeps long names next to their connection status. */
+html.apple .location-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+html.apple .location-card {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 32px;
+  gap: 3px 14px;
+  padding: 15px 20px;
+  min-height: 80px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  align-items: center;
+  align-content: center;
+}
+html.apple .location-card .place-art {
+  grid-area: 1/1/3/2;
+  width: 44px;
+  height: 44px;
+}
+html.apple .location-card strong {
+  grid-area: 1/2;
+  margin: 0;
+  font-size: 16px;
+}
+html.apple .location-card small {
+  grid-area: 2/2;
+  font-size: 13px;
+}
+html.apple .location-card i {
+  flex: none;
+}
+html.apple .location-grid > :not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 78px;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
+}
+html.apple :is(.place-more, .place-arrow) {
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+html.apple .place-more {
+  color: var(--tint);
+  border-radius: 50%;
+}
+html.apple .place-arrow {
+  right: 24px;
+}
+html.apple .place-art {
+  --tile: var(--tone);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tile) 78%, white), var(--tile) 80%);
+  color: white;
+  border-radius: 12px;
+}
+html.apple .place-art svg.lucide[width] {
+  stroke-width: 1.9;
+}
+html.apple .location-grid .place-art {
+  --tile: #1269d8;
+}
+html.apple .tone-cloud .place-art {
+  --tile: #007d91;
+}
+html.apple .nearby .place-art {
+  --tile: #5456c7;
+}
+html.apple .place-new .place-art,
+html.apple .all-media .place-art {
+  background: var(--wash);
+  color: var(--tint);
+}
+html.apple .tone-offline .place-art {
+  background: var(--control);
+  color: var(--sub);
+}
+html.apple .type-card.tone-0 {
+  --tone: #db6111;
+}
+html.apple .type-card.tone-1 {
+  --tone: #1269d8;
+}
+html.apple .type-card.tone-2 {
+  --tone: #6554cc;
+}
+html.apple .type-card.tone-3 {
+  --tone: #db2858;
+}
+html.apple .type-card.tone-4 {
+  --tone: #b249be;
+}
+html.apple .type-card.tone-5 {
+  --tone: #00856b;
+}
+html.apple .type-card.tone-6 {
+  --tone: #057e9b;
+}
+html.apple .all-media {
+  --tone: var(--tint);
+}
+html.apple .type-grid > button {
+  background: var(--surface);
+  color: var(--ink);
+  border: 0;
+  box-shadow: var(--shadow);
+  border-radius: 18px;
+}
+html.apple .type-grid > button > span:nth-child(2) {
+  min-width: 0;
+}
+html.apple .type-grid .type-next {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 671px) {
+  html.apple .type-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  html.apple .type-grid > button {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: 20px;
+    gap: 18px 8px;
+  }
+  html.apple .type-grid .type-next {
+    display: block;
+    grid-area: 1/2;
+  }
+  html.apple .type-grid > button > span:nth-child(2) {
+    grid-column: 1/-1;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  html.apple :is(.place-bar button, .place-more, .location-card):hover:not(:disabled) {
+    background: var(--control);
+  }
+  html.apple .type-grid > button:hover {
+    background: color-mix(in srgb, var(--tone) 6%, var(--surface));
+    box-shadow:
+      inset 0 0 0 1px var(--tone),
+      var(--shadow);
+  }
+  html.apple button.primary:hover:not(:disabled) {
+    background: #0055b5;
+  }
+}
+
+/* A neutral toolbar keeps emphasis on the content and selected view. */
+html.apple .ob-toolbar {
+  --ob-button: var(--control);
+  background: var(--panel);
+}
+html.apple .ob-toolbar :is(.ob-capsule, .ob-leading button, .ob-search, .ob-menu-trigger) {
+  box-shadow: none;
+}
+html.apple .ob-toolbar .ob-search {
+  border-radius: 12px;
+  background: var(--control);
+}
+html.apple .ob-toolbar .ob-search:focus-within {
+  outline: 2px solid var(--tint);
+  box-shadow: none;
+}
+html.apple .ob-toolbar .ob-search input:focus {
+  outline: none;
+}
+html.apple .ob-toolbar .ob-capsule > button[aria-pressed='true'] {
+  background: light-dark(white, #616166);
+  box-shadow: 0 1px 3px #0002;
+}
+html.apple .ob-toolbar > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.apple .ob-loc {
+  font-weight: 400;
+  color: var(--sub);
+}
+html.apple .ob-sidebar {
+  border-right: 1px solid var(--rule);
+}
+html.apple .ob-sidebar h4 {
+  font-size: 12px;
+}
+html.apple .ob-sidebar .ob-shelf[aria-current='page'],
+html.apple .ob-sidebar .ob-series[aria-current='page'],
+html.apple .ab-chapters .mh-track[aria-current='step'] {
+  background: var(--wash);
+  font-weight: 600;
+}
+html.apple .ob-sidebar .ob-shelf svg,
+html.apple .ab-chapters [aria-current='step'] :is(svg, span) {
+  color: var(--tint);
+}
+html.apple .ob-grid .ob-tile[aria-expanded='true'] {
+  outline: 2px solid var(--tint);
+}
+html.apple .ob-grid .ob-art,
+html.apple .mh-artbox {
+  box-shadow:
+    0 1px 4px #0002,
+    0 5px 12px #0001;
+}
+html.apple .mh-detail:has(.ab-book) {
+  background: var(--grouped);
+}
+html.apple .ab-player {
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+html.apple .playback-dock {
+  background: var(--surface);
+  border-radius: 22px;
+  box-shadow: 0 8px 30px #0002;
+}
+html.apple .playback-dock .ab-player {
+  box-shadow: none;
+}
+html.apple .ab-player button:not(:disabled):not(.primary) {
+  color: var(--tint);
+}
+html.apple .ab-player .primary {
+  border-radius: 24px;
+}
+html.apple .ab-chapters .mh-track {
+  border-radius: 10px;
+}
+html.apple .ab-chapters .mh-track b {
+  font-weight: 500;
+}
+html.apple .ab-chapters .mh-track[aria-current='step'] b {
+  font-weight: 650;
+}
+html.apple .modal {
+  border-radius: 20px;
+  box-shadow: 0 20px 64px #0003;
+}
+html.apple .modal:has(.library-actions),
+html.apple .modal:has(.connection) {
+  width: min(460px, 95vw);
+}
+html.apple .modal .connection {
+  padding: 0;
+  width: 100%;
+  background: none;
+}
+html.apple .connection input {
+  background: var(--surface);
+  min-height: 34px;
+}
+html.apple .connection button {
+  min-height: 34px;
+}
+html.apple .close {
+  color: var(--ink);
+}
+html.ios .modal:focus {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.apple *,
+  html.apple *::before,
+  html.apple *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (prefers-contrast: more) {
+  html.apple {
+    --sub: var(--ink);
+    --rule: light-dark(#73737a, #98989e);
+    --control: light-dark(#e2e2e7, #444449);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html.apple .place-bar {
+    background: var(--grouped);
+    backdrop-filter: none;
+  }
+}
+
+html.apple.ios {
+  font: -apple-system-body;
+}
+html.ios .place-bar button,
+html.ios :is(.ob-toolbar, .mh-actions, .ab-player, .playback-dock, .connection) button:not(.ob-menu button),
+html.ios .connection input {
+  min-height: 44px;
+  min-width: 44px;
+}
+html.ios .place-bar button {
+  color: var(--tint);
+  padding-inline: 4px;
+}
+html.ios .place-bar svg.lucide {
+  width: 21px;
+  height: 21px;
+}
+html.ios .place-current {
+  font-size: max(16px, 1rem);
+  display: block;
+  text-align: center;
+}
+html.ios .place-heading p,
+html.ios .location-card small {
+  font-size: max(14px, 0.87rem);
+}
+html.ios .location-card strong,
+html.ios .type-grid strong,
+html.ios .mh-detail .ab-chapters .mh-track,
+html.ios .ob-sidebar .ob-shelf {
+  font-size: max(17px, 1rem);
+}
+html.ios .place-more {
+  right: 7px;
+  padding: 0;
+}
+html.ios .device-head {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+html.ios .device-head button {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--tint);
+  font-size: max(15px, 0.9rem);
+}
+html.ios .nearby > small,
+html.ios .mh-detail small,
+html.ios .ab-head,
+html.ios .ab-player small {
+  font-size: max(13px, 0.82rem);
+}
+html.ios .ob-toolbar .ob-capsule {
+  padding-block: 0;
+}
+html.ios .ob-toolbar :is(.ob-leading button, .ob-capsule, .phone-find) {
+  background: transparent;
+  color: var(--tint);
+}
+html.ios .ob-toolbar .ob-capsule:has(> button[aria-pressed]) {
+  background: var(--control);
+  color: var(--ink);
+}
+html.ios .ob-toolbar button .lucide,
+html.ios .mh-actions button svg.lucide,
+html.ios .ab-player .line button svg.lucide {
+  width: 21px;
+  height: 21px;
+}
+html.ios .ob-toolbar .ob-leading button[aria-expanded='true'] {
+  background: var(--wash);
+}
+html.ios .mh-actions {
+  gap: 6px;
+  padding: 5px 14px;
+}
+html.ios .mh-actions b {
+  font-size: 17px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+html.ios .mh-actions small {
+  font-size: 14px;
+}
+html.ios .mh-actions button {
+  color: var(--tint);
+  background: transparent;
+  padding: 0 4px;
+  font-size: 15px;
+}
+html.ios .mh-actions button[aria-label]:not(.phone-query) {
+  padding: 0;
+}
+html.ios .library-actions {
+  display: grid;
+  padding: 0 14px;
+  background: var(--surface);
+  border-radius: 16px;
+}
+html.ios .library-actions button {
+  background: none;
+  border-radius: 0;
+  padding: 12px 0;
+  justify-content: start;
+  gap: 14px;
+  min-height: 52px;
+  white-space: normal;
+}
+html.ios .library-actions button + button {
+  border-top: 1px solid var(--rule);
+}
+html.ios .library-actions button svg.lucide {
+  width: 20px;
+  height: 20px;
+}
+html.ios .ab-player .line button {
+  font-size: max(16px, 1rem);
+}
+html.ios .ab-head {
+  font-size: max(16px, 1rem);
+}
+html.ios .ab-head input[type='search'] {
+  min-height: 44px;
+  font-size: 16px;
+}
+html.ios .ob-scroll {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+@media (max-width: 670px) {
+  html.ios .location-card {
+    padding-inline: 14px;
+    column-gap: 12px;
+  }
+  html.ios .location-grid > :not(:last-child)::after {
+    left: 70px;
+  }
+  html.ios .type-grid {
+    background: var(--surface);
+  }
+  html.ios .type-grid > button {
+    box-shadow: none;
+    background: transparent;
+    border-radius: 0;
+    min-height: 62px;
+  }
+  html.ios .type-grid > button:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0 64px;
+    height: 1px;
+    background: var(--rule);
+  }
+  html.ios .modal,
+  html.ios .modal:has(.library-actions),
+  html.ios .modal:has(.connection) {
+    width: 100vw;
+    border-radius: 24px 24px 0 0;
+  }
+  html.ios .modal-head {
+    position: sticky;
+    top: -18px;
+    background: var(--panel);
+    z-index: 2;
+    padding-top: 8px;
+  }
+}
+html.apple .place-start .connection > h3 {
+  display: none;
+}
+html.apple .library-actions .archive-library {
+  color: light-dark(#b3201d, #ff8e84);
+}
+html.ios .place-page:has(.type-grid) .place-bar button[data-ios-back] {
+  font-size: 16px;
+}
+html.ios .ob-toolbar .ob-capsule:has([data-ios-back]) {
+  order: -1;
+}
+html.ios .ob-toolbar .ob-leading {
+  justify-content: center;
+}
+html.ios .ob-toolbar:has(.phone-find) > strong {
+  text-align: center;
+  max-width: none;
+}
+html.ios .mh-actions button.phone-query {
+  flex-shrink: 1;
+  min-width: 0;
+}
+html.ios .mh-actions button.phone-query svg {
+  flex: none;
+}
+@media (min-width: 920px) {
+  html.apple:not(.ios) .ob-toolbar > strong {
+    display: block;
+    min-width: 0;
+  }
+}
+@media (max-width: 1040px) {
+  html.apple .ob-toolbar .ob-loc {
+    display: none;
+  }
+}
+@media (max-width: 670px) {
+  html.ios .omni-browser > article {
+    width: 100%;
+  }
+}
+
+@media (min-width: 851px) {
+  html.iphone .omni-browser.ob-side {
+    --ob-side: 0px;
+  }
+  html.iphone .omni-browser > .ob-sidebar,
+  html.iphone .omni-browser > .ob-backdrop {
+    position: absolute;
+    grid-area: 2 / 1 / 3 / -1;
+    inset: 0;
+  }
+  html.iphone .omni-browser > .ob-sidebar {
+    width: min(310px, 88vw);
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    z-index: 5;
+  }
+  html.iphone .omni-browser > .ob-backdrop {
+    display: block;
+    background: #0005;
+    border-radius: 0;
+    z-index: 4;
+  }
+}
+html.ios .ob-sidebar .ob-fold,
+html.ios .ob-sidebar .ob-series button + button,
+html.ios .ob-bar > button {
+  min-height: 44px;
+  min-width: 44px;
+}
+html.ios .place-bar .place-current {
+  min-width: 0;
+  max-width: none;
+}
+html.ios .place-heading:has(button) {
+  flex-wrap: wrap;
+}
+html.ios .place-bar button[data-ios-back] {
+  flex-shrink: 0;
+}
+html.ios .ab-player button.primary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

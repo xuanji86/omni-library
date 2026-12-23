@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import logo from '../src-tauri/icons/128x128.png'
 import { ConnectionPanel } from './ConnectionPanel'
-import { desktop, ios, open, remote } from './connection'
+import { apple, desktop, ios, open, remote } from './connection'
 import { BackIcon, Modal } from './ui'
 import { LanLock, NearbyMacs, ShareButton } from './Share'
 import { macPlayer } from './Cinema'
@@ -194,7 +194,7 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
     }
   }
   return (
-    <div className="place-page">
+    <div className="place-page place-start">
       <header className="place-bar" data-tauri-drag-region>
         <Brand />
         <span className="grow" data-tauri-drag-region />
@@ -207,8 +207,15 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
       <main className="place-body">
         <div className="place-heading">
           <div>
+            {apple && <img className="place-logo" src={logo} alt="" />}
             <h1>{t('选择媒体库')}</h1>
-            <p>{t(ios ? '打开这台设备上的资料，或连接自己的服务器。' : '打开这台电脑上的资料，或连接自己的服务器。')}</p>
+            <p>
+              {t(
+                ios
+                  ? '打开这台设备上的资料，或连接自己的服务器。'
+                  : '打开这台电脑上的资料，或连接自己的服务器。',
+              )}
+            </p>
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -451,9 +458,11 @@ export function Start({ enter }: { enter: (visit: Visit) => void }) {
                     <button type="button" disabled={busy} onClick={() => action('capacity', form)}>
                       查看占用
                     </button>
-                    {!ios && <button type="button" disabled={busy} onClick={() => action('relocate', form)}>
-                      迁移库目录…
-                    </button>}
+                    {!ios && (
+                      <button type="button" disabled={busy} onClick={() => action('relocate', form)}>
+                        迁移库目录…
+                      </button>
+                    )}
                     <button type="button" disabled={busy} onClick={() => action('detach', form)}>
                       从首页移除
                     </button>
@@ -554,6 +563,21 @@ export function Categories({
   const totals = new Map(active.map((l) => [l.id, l.count ?? 0]))
   for (const w of data?.items ?? []) if (!w.archived) totals.set(w.library, (totals.get(w.library) || 0) + 1)
   const books = active.filter((l) => l.kind === 'book')
+  const categories = types.map((kind, i) => {
+    const [label, Icon] = kinds[kind]
+    const total = active.reduce((sum, l) => sum + (l.kind === kind ? (totals.get(l.id) ?? 0) : 0), 0)
+    const count =
+      total + (kind === 'book' ? 0 : (vault.files?.filter((f) => privateKind(f) === kind).length ?? 0))
+    return { label: t(label), Icon, count, open: () => choose(kind), style: 'type-card tone-' + i }
+  })
+  if (apple)
+    categories.push({
+      label: t('全部媒体'),
+      Icon: Search,
+      count: categories.reduce((sum, c) => sum + c.count, 0),
+      open: manage,
+      style: 'all-media',
+    })
   const exit = picker
     ? t('返回资源类型')
     : visit.place.paired
@@ -583,7 +607,7 @@ export function Categories({
             <h1>{t(picker ? '选择电子书媒体库' : '资源类型')}</h1>
             <p>{t(picker ? '打开独立的电子书架' : '浏览当前媒体库中的资源')}</p>
           </div>
-          {data && (
+          {data && (picker || !apple) && (
             <button onClick={manage} aria-label={t(picker ? '管理电子书媒体库' : '全部媒体')}>
               <Search />
               {t(picker ? '管理电子书媒体库' : '全部媒体')}
@@ -617,32 +641,26 @@ export function Categories({
           </div>
         ) : (
           <div className="type-grid">
-            {types.map((k, i) => {
-              const [name, Icon] = kinds[k]
-              const shelves = active.filter((l) => l.kind === k)
-              const count =
-                shelves.reduce((n, s) => n + (totals.get(s.id) || 0), 0) +
-                (k === 'book' ? 0 : (vault.files?.filter((f) => privateKind(f) === k).length ?? 0))
-              return (
-                <button
-                  key={k}
-                  className={'type-card tone-' + i}
-                  onClick={() => choose(k)}
-                  aria-label={t(name)}
-                >
-                  <span className="place-art">
-                    <Icon />
-                  </span>
-                  <span>
-                    <strong>{t(name)}</strong>
-                    <small>
-                      {count.toLocaleString()} {t('项')}
-                    </small>
-                  </span>
-                  <ChevronRight className="type-next" />
-                </button>
-              )
-            })}
+            {categories.map(({ label, Icon, count, open, style }) => (
+              <button
+                key={label}
+                className={style}
+                onClick={open}
+                aria-label={label}
+                aria-description={count.toLocaleString() + ' ' + t('项')}
+              >
+                <span className="place-art">
+                  <Icon />
+                </span>
+                <span>
+                  <strong>{label}</strong>
+                  <small>
+                    {count.toLocaleString()} {t('项')}
+                  </small>
+                </span>
+                <ChevronRight className="type-next" />
+              </button>
+            ))}
           </div>
         )}
       </main>
