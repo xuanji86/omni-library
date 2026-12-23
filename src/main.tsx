@@ -31,6 +31,7 @@ import {
   open,
   confirm,
   type Snapshot,
+  type Settings,
   type Work,
   type DownloadRequest,
   type Shelf,
@@ -52,6 +53,16 @@ import { Start, Categories, locations, type Visit } from './Places'
 import { PlaceContext, useApi } from './api'
 import { Hub, type HubView, type Kind, type Data, type BookRoute } from './Hub'
 import './apple.css'
+
+function applyAppearance({ locale, theme, hue, sat }: Partial<Settings>) {
+  const root = document.documentElement
+  if (locale) root.lang = english(locale) ? 'en' : 'zh-CN'
+  if (theme) root.style.colorScheme = theme === 'system' ? 'light dark' : theme
+  // Older appearance caches contain only the language and color scheme.
+  if (Number.isFinite(hue) && Number.isFinite(sat))
+    root.style.setProperty('--accent', 'hsl(' + hue + ' ' + sat + '% 55%)')
+}
+
 function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse: () => void }) {
   const { api, library } = useLibrary()
   const vault = usePrivate()
@@ -328,10 +339,10 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
   useEffect(() => {
     if (!s) return
     const root = document.documentElement
-    if (!remote) localStorage.setItem('omni.appearance', JSON.stringify({ locale: s.locale, theme: s.theme }))
-    root.lang = english(s.locale) ? 'en' : 'zh-CN'
-    root.style.colorScheme = s.theme === 'system' ? 'light dark' : s.theme
-    root.style.setProperty('--accent', 'hsl(' + s.hue + ' ' + s.sat + '% 55%)')
+    const { locale, theme, hue, sat } = s
+    const appearance = { locale, theme, hue, sat }
+    if (!remote) localStorage.setItem('omni.appearance', JSON.stringify(appearance))
+    applyAppearance(appearance)
     root.style.setProperty('--fit', s.fit ? 'cover' : 'contain')
     root.style.setProperty('--radius', s.rad + 'px')
     root.classList.toggle('reduced', s.motion)
@@ -707,10 +718,7 @@ function Root() {
   )
 }
 try {
-  const theme = JSON.parse(localStorage.getItem('omni.appearance') || '{}')
-  if (theme.locale) document.documentElement.lang = english(theme.locale) ? 'en' : 'zh-CN'
-  if (theme.theme)
-    document.documentElement.style.colorScheme = theme.theme === 'system' ? 'light dark' : theme.theme
+  applyAppearance(JSON.parse(localStorage.getItem('omni.appearance') || '{}'))
 } catch {
   /* fall back to the bundled theme */
 }

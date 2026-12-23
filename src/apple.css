@@ -1,18 +1,11 @@
-/* Shared native Apple surfaces. The user's theme and custom media accent
-   remain independent of the system action and focus colors. */
+/* Use the library palette for both Apple appearances. Mix accent with ink
+   so even yellow in light mode and blue in dark mode stay legible. */
 html.apple {
-  --bg: light-dark(#fff, #141416);
-  --panel: light-dark(#f5f5f7, #202023);
-  --ink: light-dark(#1c1c1e, #f5f5f7);
-  --sub: light-dark(#5c5c64, #b9b9c2);
-  --rule: light-dark(#34343c24, #e9e9ff24);
-  --control: light-dark(#74748017, #bdbdd520);
-  --grouped: light-dark(#f2f2f7, #101012);
-  --surface: light-dark(#fff, #27272a);
-  --tint: light-dark(#005fc8, #72b7ff);
-  --wash: light-dark(#007aff16, #409cff2b);
-  --action: light-dark(#0066d6, #0b64ce);
-  --shadow: 0 1px 2px #15152709, 0 4px 16px #15152706;
+  --grouped: light-dark(var(--panel), var(--bg));
+  --surface: light-dark(var(--bg), var(--panel));
+  --tint: color-mix(in srgb, var(--accent) 30%, var(--ink));
+  --wash: color-mix(in srgb, var(--tint) 13%, transparent);
+  --shadow: 0 1px 2px #0001, 0 4px 16px #00000006;
 }
 html.apple :focus-visible,
 html.apple .ob-toolbar :focus-visible,
@@ -23,13 +16,9 @@ html.apple .ob-main :focus-visible {
 }
 html.apple button.primary,
 html.apple .connection button[type='submit'] {
-  color: white;
-  background: var(--action);
-  border-radius: 9px;
-}
-html.apple .ob-chips button.primary {
-  background: var(--ink);
   color: var(--bg);
+  background: var(--tint);
+  border-radius: 9px;
 }
 html.apple .place-page {
   background: var(--grouped);
@@ -40,13 +29,13 @@ html.apple .place-bar {
   border: 0;
   gap: 6px;
 }
-html.apple .place-bar button {
+html.apple .place-bar > button {
   background: transparent;
   padding-inline: 10px;
   border-radius: 18px;
   min-height: 32px;
 }
-html.apple .place-bar svg.lucide {
+html.apple .place-bar > button svg.lucide {
   width: 18px;
   height: 18px;
 }
@@ -150,22 +139,10 @@ html.apple .place-arrow {
   right: 24px;
 }
 html.apple .place-art {
-  --tile: var(--tone);
-  background: linear-gradient(160deg, color-mix(in srgb, var(--tile) 78%, white), var(--tile) 80%);
-  color: white;
   border-radius: 12px;
 }
 html.apple .place-art svg.lucide[width] {
   stroke-width: 1.9;
-}
-html.apple .location-grid .place-art {
-  --tile: #1269d8;
-}
-html.apple .tone-cloud .place-art {
-  --tile: #007d91;
-}
-html.apple .nearby .place-art {
-  --tile: #5456c7;
 }
 html.apple .place-new .place-art,
 html.apple .all-media .place-art {
@@ -175,27 +152,6 @@ html.apple .all-media .place-art {
 html.apple .tone-offline .place-art {
   background: var(--control);
   color: var(--sub);
-}
-html.apple .type-card.tone-0 {
-  --tone: #db6111;
-}
-html.apple .type-card.tone-1 {
-  --tone: #1269d8;
-}
-html.apple .type-card.tone-2 {
-  --tone: #6554cc;
-}
-html.apple .type-card.tone-3 {
-  --tone: #db2858;
-}
-html.apple .type-card.tone-4 {
-  --tone: #b249be;
-}
-html.apple .type-card.tone-5 {
-  --tone: #00856b;
-}
-html.apple .type-card.tone-6 {
-  --tone: #057e9b;
 }
 html.apple .all-media {
   --tone: var(--tint);
@@ -234,7 +190,7 @@ html.apple .type-grid .type-next {
   }
 }
 @media (hover: hover) and (pointer: fine) {
-  html.apple :is(.place-bar button, .place-more, .location-card):hover:not(:disabled) {
+  html.apple :is(.place-bar > button, .place-more, .location-card):hover:not(:disabled) {
     background: var(--control);
   }
   html.apple .type-grid > button:hover {
@@ -244,7 +200,7 @@ html.apple .type-grid .type-next {
       var(--shadow);
   }
   html.apple button.primary:hover:not(:disabled) {
-    background: #0055b5;
+    background: color-mix(in srgb, var(--tint) 75%, var(--ink));
   }
 }
 
@@ -268,7 +224,8 @@ html.apple .ob-toolbar .ob-search input:focus {
   outline: none;
 }
 html.apple .ob-toolbar .ob-capsule > button[aria-pressed='true'] {
-  background: light-dark(white, #616166);
+  color: var(--tint);
+  background: light-dark(var(--bg), color-mix(in srgb, var(--tint) 22%, var(--panel)));
   box-shadow: 0 1px 3px #0002;
 }
 html.apple .ob-toolbar > strong {
@@ -285,6 +242,8 @@ html.apple .ob-sidebar {
 html.apple .ob-sidebar h4 {
   font-size: 12px;
 }
+html.apple .ob-sidebar .ob-cats button[aria-pressed='true'],
+html.apple .ob-main .ob-doc:not(.ob-grid) .ob-tile[aria-expanded='true'],
 html.apple .ob-sidebar .ob-shelf[aria-current='page'],
 html.apple .ob-sidebar .ob-series[aria-current='page'],
 html.apple .ab-chapters .mh-track[aria-current='step'] {
@@ -373,8 +332,8 @@ html.ios .modal:focus {
 @media (prefers-contrast: more) {
   html.apple {
     --sub: var(--ink);
-    --rule: light-dark(#73737a, #98989e);
-    --control: light-dark(#e2e2e7, #444449);
+    --rule: color-mix(in srgb, var(--ink) 66%, var(--bg));
+    --control: color-mix(in srgb, var(--ink) 16%, var(--panel));
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -387,17 +346,17 @@ html.ios .modal:focus {
 html.apple.ios {
   font: -apple-system-body;
 }
-html.ios .place-bar button,
+html.ios .place-bar > button,
 html.ios :is(.ob-toolbar, .mh-actions, .ab-player, .playback-dock, .connection) button:not(.ob-menu button),
 html.ios .connection input {
   min-height: 44px;
   min-width: 44px;
 }
-html.ios .place-bar button {
+html.ios .place-bar > button {
   color: var(--tint);
   padding-inline: 4px;
 }
-html.ios .place-bar svg.lucide {
+html.ios .place-bar > button svg.lucide {
   width: 21px;
   height: 21px;
 }
@@ -558,7 +517,7 @@ html.apple .place-start .connection > h3 {
 html.apple .library-actions .archive-library {
   color: light-dark(#b3201d, #ff8e84);
 }
-html.ios .place-page:has(.type-grid) .place-bar button[data-ios-back] {
+html.ios .place-page:has(.type-grid) .place-bar > button[data-ios-back] {
   font-size: 16px;
 }
 html.ios .ob-toolbar .ob-capsule:has([data-ios-back]) {
@@ -630,7 +589,7 @@ html.ios .place-bar .place-current {
 html.ios .place-heading:has(button) {
   flex-wrap: wrap;
 }
-html.ios .place-bar button[data-ios-back] {
+html.ios .place-bar > button[data-ios-back] {
   flex-shrink: 0;
 }
 html.ios .ab-player button.primary {

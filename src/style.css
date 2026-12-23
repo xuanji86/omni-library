@@ -75,7 +75,7 @@ textarea {
   border: 1px solid var(--rule);
   border-radius: 6px;
 }
-input[type='checkbox'],
+input[type='checkbox']:not([switch]),
 input[type='radio'] {
   margin: 0;
   width: 15px;

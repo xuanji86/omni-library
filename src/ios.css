@@ -639,7 +639,7 @@ html.ios .ob-toolbar:has(.phone-find) > strong {
   font-size: 17px;
 }
 html.ios .ob-toolbar button.phone-find[data-filtered='true'] {
-  color: var(--accent);
+  color: var(--tint, var(--accent));
   box-shadow: inset 0 0 0 1px currentColor;
 }
 html.ios .ob-toolbar:has(> .phone-find-open) > :not(.phone-find-open) {
@@ -664,7 +664,7 @@ html.ios .ob-toolbar .phone-find-open button.find-done {
   min-width: 44px;
   padding: 0;
   background: none;
-  color: light-dark(#0066cc, #69aeff);
+  color: var(--tint, var(--accent));
 }
 html.ios .phone-query span,
 html.ios .ob-chips button {

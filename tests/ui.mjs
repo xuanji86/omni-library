@@ -208,10 +208,15 @@ try {
       const contrast = await button.evaluate((el) => {
         const css = getComputedStyle(el)
         function luminance(color) {
-          const [r, g, b] = color
-            .match(/[\d.]+/g)
+          // CSS color-mix serializes as color(srgb …) with channels from 0 to 1.
+          const ctx = document.createElement('canvas').getContext('2d')
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          const pixel = ctx.getImageData(0, 0, 1, 1).data
+          if (pixel[3] !== 255) throw Error('Expected an opaque primary button, got ' + color)
+          const [r, g, b] = Array.from(pixel)
             .slice(0, 3)
-            .map((s) => Number(s) / 255)
+            .map((s) => s / 255)
             .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
           return 0.2126 * r + 0.7152 * g + 0.0722 * b
         }
@@ -222,8 +227,8 @@ try {
       assert(contrast >= 4.5, 'Low button contrast: ' + contrast)
     }
     await click('返回上一级')
-    await click('全部媒体')
     await click('本机设置')
+    await expectContrast(btn('安装'))
     const mcp = dialog.getByRole('switch', { name: '允许 MCP 访问媒体库' })
     await p.waitForSelector('[role=switch]:enabled:checked')
     await mcp.click()
@@ -231,6 +236,7 @@ try {
     assert.equal(await dispatch('mcp_access'), false)
     await click('关闭')
     await hidden()
+    await click('全部媒体')
     await click('本机设置')
     await p.waitForSelector('[role=switch]:enabled:not(:checked)')
     await mcp.click()
@@ -239,7 +245,16 @@ try {
     const original = await p.locator('html').evaluate((el) => el.style.colorScheme)
     for (const scheme of ['light', 'dark']) {
       await p.locator('html').evaluate((el, s) => (el.style.colorScheme = s), scheme)
-      await expectContrast(btn('安装'))
+      const root = p.locator('html')
+      const originalAccent = await root.evaluate((el) => el.style.getPropertyValue('--accent'))
+      const colors = new Set()
+      for (const accent of [originalAccent, '#ffff00', '#0000ff']) {
+        await root.evaluate((el, value) => el.style.setProperty('--accent', value), accent)
+        await expectContrast(btn('安装'))
+        colors.add(await btn('安装').evaluate((el) => getComputedStyle(el).backgroundColor))
+      }
+      assert.equal(colors.size, 3, 'The primary button must follow the library accent')
+      await root.evaluate((el, value) => el.style.setProperty('--accent', value), originalAccent)
     }
     await p.locator('dialog[open]').screenshot({ path: path.join(out, 'components-dark.png') })
     await p.locator('html').evaluate((el, s) => (el.style.colorScheme = s), original)
