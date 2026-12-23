@@ -193,7 +193,7 @@ html.ios .ob-menu button {
   html.ios .ob-toolbar :is(.ob-conn, .ob-views, .ob-sort, .ob-tools) {
     display: none;
   }
-  html.ios .ob-toolbar .ob-compact {
+  html.ios .ob-toolbar .ob-more-tools {
     display: flex;
     margin-left: auto;
   }
@@ -550,7 +550,7 @@ html.ios .place-heading p {
   html.ios .ob-toolbar :is(.ob-conn, .ob-sort, .ob-tools, .ob-loc) {
     display: none;
   }
-  html.ios .ob-toolbar .ob-compact {
+  html.ios .ob-toolbar .ob-more-tools {
     display: flex;
   }
   html.ios .ob-toolbar > strong {
@@ -629,7 +629,7 @@ html.ios .omni-browser .ob-toolbar:has(.phone-find, .phone-find-open) {
   padding: 8px 14px;
   gap: 6px;
 }
-html.ios .ob-toolbar:has(.phone-find) .ob-compact {
+html.ios .ob-toolbar:has(.phone-find) .ob-more-tools {
   margin: 0;
 }
 html.ios .ob-toolbar:has(.phone-find) > strong {

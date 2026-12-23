@@ -74,10 +74,12 @@ try {
   await hidden()
   const navigation = () =>
     p.evaluate(() =>
-      ['.ob-leading button', '[data-ios-back]', '.place-path', '.ob-sidebar h4', '.ob-shelf'].map((selector) => {
-        const { x, y } = document.querySelector(selector).getBoundingClientRect()
-        return [x, y]
-      }),
+      ['.ob-leading button', '[data-ios-back]', '.place-path', '.ob-sidebar h4', '.ob-shelf'].map(
+        (selector) => {
+          const { x, y } = document.querySelector(selector).getBoundingClientRect()
+          return [x, y]
+        },
+      ),
     )
   const bookNav = await navigation()
   assert.equal(await btn('媒体库').count(), 0)
@@ -887,6 +889,17 @@ try {
   assert.equal(after.works.filter((w) => w.local.length).length, 2)
   assert.equal(after.shelf.reading['900001'], 'reading')
   assert.equal(after.shelf.books['900001'], '1')
+  for (const [name, layout] of [
+    ['列表', 'list'],
+    ['紧凑', 'compact'],
+    ['网格', 'grid'],
+  ]) {
+    await click(name)
+    const rows = p.locator('.ob-doc.ob-' + layout + ' .ob-tile:visible')
+    await rows.filter({ hasText: 'Stone Roads' }).waitFor()
+    assert.equal(await rows.count(), after.works.length)
+    assert.equal(await rows.locator('.ob-art').count(), layout === 'compact' ? 0 : after.works.length)
+  }
   const tile = p.locator('.ob-tile').filter({ hasText: 'Stone Roads' }).first()
   await tile.click()
   await p.getByLabel('管理版本').click()

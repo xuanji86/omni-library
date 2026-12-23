@@ -841,7 +841,7 @@ export function Browser(p: Props) {
           </button>
         </div>
         {(ios || !desktop) && (
-          <div className="ob-capsule ob-compact">
+          <div className="ob-capsule ob-more-tools">
             {!iphone && (
               <button aria-label={t('本地导入')} onClick={() => display('import')}>
                 <ArrowDownToLine />
