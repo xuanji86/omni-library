@@ -393,6 +393,14 @@ pub fn run() {
                 event,
                 tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
             ) {
+                // The ebook view has its own close handler, but audio can live
+                // on any page. Destroying the transport here stops the decoder.
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if window.state::<audio::Engine>().has_session() {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
                 vault::lock(window.app_handle(), false);
                 cinema::close();
                 if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -702,6 +710,7 @@ fn browser_fixture() -> Result<()> {
                     &bridge,
                     args["session"].as_str().unwrap().into(),
                     serde_json::from_value(req)?,
+                    |_| {},
                 )
                 .map_err(Into::into)
             } else if op == "thumbnail" {

@@ -4,7 +4,8 @@ import { usePlace } from './api'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Pause, Play, Volume2 } from 'lucide-react'
-import { remote } from './connection'
+import { listen } from '@tauri-apps/api/event'
+import { desktop, ios, remote } from './connection'
 import type { Asset } from './Hub'
 
 type Status = { loading?: boolean; position: number; duration: number; ended?: boolean }
@@ -56,9 +57,15 @@ export function useNativeAudio(
     void send(track.session, { action: 'stop' }).catch(() => {})
   }
   useLayoutEffect(() => {
+    if (!desktop || ios) return
+    const events = listen<string>('audio-state', ({ payload }) => {
+      const track = current.current
+      if (track?.session === payload) track.wake?.()
+    }).catch(() => undefined)
     const stop = () => close(true)
     window.addEventListener('pagehide', stop)
     return () => {
+      void events.then((off) => off?.())
       window.removeEventListener('pagehide', stop)
       stop()
     }
@@ -90,13 +97,16 @@ export function useNativeAudio(
     let last = -1
     gesture.reset()
     show({ loading: true, position: offset, duration })
-    let pending = false
+    let pending = true
+    let notified = false
     track.wake = () => {
       clearTimeout(track.timer)
-      if (!pending) void poll().catch(failed)
+      if (pending) notified = true
+      else void poll().catch(failed)
     }
     async function poll() {
       pending = true
+      notified = false
       if (current.current !== track) return
       const data = await send(track.session, { action: 'poll' })
       if (current.current !== track) return
@@ -123,7 +133,9 @@ export function useNativeAudio(
         }
         if (track.paused) return
       }
-      track.timer = window.setTimeout(() => void poll().catch(failed), data.loading ? 100 : 300)
+      // A ready/end event may have arrived while this older poll was in flight.
+      if (notified) track.wake?.()
+      else track.timer = window.setTimeout(() => void poll().catch(failed), data.loading ? 100 : 300)
     }
     function failed() {
       if (current.current !== track) return

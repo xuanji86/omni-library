@@ -52,6 +52,10 @@ impl Drop for Session {
 pub struct Engine(Mutex<Option<Session>>);
 impl Engine {
     #[cfg(target_os = "macos")]
+    pub fn has_session(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+    #[cfg(target_os = "macos")]
     pub fn playing(&self) -> bool {
         self.0.lock().unwrap().as_ref().is_some_and(|s| {
             !s.signal.paused.load(Relaxed)
@@ -110,8 +114,7 @@ pub fn audio(
 ) -> std::result::Result<Value, String> {
     #[cfg(target_os = "macos")]
     use tauri::Manager;
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
+
     let state = if location == "remote" {
         if let Action::Start { origin: None, .. } = req {
             return Err("请选择服务端音频".into());
@@ -126,6 +129,7 @@ pub fn audio(
     {
         return Err("请返回原媒体库打开加密文件".into());
     }
+    let events = app.clone();
     control(
         &engine,
         #[cfg(target_os = "macos")]
@@ -134,6 +138,10 @@ pub fn audio(
         &remote,
         session,
         req,
+        move |key| {
+            use tauri::Emitter;
+            let _ = events.emit("audio-state", key);
+        },
     )
 }
 
@@ -144,6 +152,7 @@ pub(super) fn control(
     remote: &Remote,
     session: String,
     req: Action,
+    wake: impl Fn(&str) + Send + 'static,
 ) -> std::result::Result<Value, String> {
     let mut slot = engine.0.lock().unwrap();
     if let Action::Start {
@@ -192,7 +201,7 @@ pub(super) fn control(
         *slot = Some(Session {
             #[cfg(target_os = "macos")]
             private: private || local.as_ref().is_some_and(|(_, hidden)| *hidden),
-            key: session,
+            key: session.clone(),
             signal: signal.clone(),
             timing: timing.clone(),
         });
@@ -204,10 +213,17 @@ pub(super) fn control(
                         Some(stream) => stream,
                         None => source(local.map(|v| v.0), id, bytes, connection, signal.clone())?,
                     };
-                    play(input, bytes, offset, signal.clone(), timing)
+                    play(input, bytes, offset, signal.clone(), timing, || {
+                        wake(&session)
+                    })
                 }));
                 if !matches!(result, Ok(Ok(()))) {
                     signal.failed.store(true, Relaxed);
+                }
+                // Hidden WebKit windows can suspend the JS poll timer. Notify from
+                // the worker after output drains, never from the realtime callback.
+                if !signal.stopped.load(Relaxed) {
+                    wake(&session);
                 }
             })
             .map_err(|_| "无法启动音频线程")?;
@@ -391,6 +407,7 @@ fn play(
     offset: f64,
     signal: Arc<Signal>,
     timing: Arc<Mutex<Option<Timing>>>,
+    ready: impl Fn(),
 ) -> Result<()> {
     let (decoder, start, duration) = decode(input, bytes, offset)?;
     if signal.stopped.load(Relaxed) {
@@ -463,6 +480,7 @@ fn play(
                 samples_per_second: rate as f64,
             });
             started = true;
+            ready();
         }
         if written < n {
             signal.drained.store(true, Relaxed);
