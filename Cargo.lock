@@ -3623,7 +3623,7 @@ dependencies = [
 
 [[package]]
 name = "omni-cli"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "omni-core",
  "reqwest 0.12.28",
@@ -3633,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "omni-core"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "base64 0.22.1",
  "caseless",
@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "omni-library"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "argon2",
  "axum",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "omni-server"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "axum",
  "omni-core",

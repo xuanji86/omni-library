@@ -59,8 +59,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.4.7
-        CFBundleVersion: "0.4.7"
+        CFBundleShortVersionString: 0.4.8
+        CFBundleVersion: "0.4.8"
     entitlements:
       path: omni-library_iOS/omni-library_iOS.entitlements
     scheme:
