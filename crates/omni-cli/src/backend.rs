@@ -150,7 +150,24 @@ impl Backend {
                 .send()
                 .map_err(|_| "服务器连接失败，请检查地址和证书")?;
                 if !res.status().is_success() {
-                    return Err(format!("服务器请求失败 HTTP {}", res.status().as_u16()).into());
+                    let code = res.status().as_u16();
+                    // The server explains refusals in {"error":…}. A proxy may answer
+                    // with anything, so take one short line of plain text at most.
+                    let reason = serde_json::from_reader::<_, Value>(res.take(64 << 10))
+                        .ok()
+                        .and_then(|v| v["error"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    let reason: String = reason
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(300)
+                        .collect();
+                    return Err(if reason.is_empty() {
+                        format!("服务器请求失败 HTTP {code}")
+                    } else {
+                        format!("{reason}（HTTP {code}）")
+                    }
+                    .into());
                 }
                 let value: Value = serde_json::from_reader(res.take(64 << 20))?;
                 if op == "spaces" {

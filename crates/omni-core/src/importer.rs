@@ -305,7 +305,7 @@ fn import_file(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result
         // enough to select candidates, but only actual equal bytes are duplicates.
         if existing.metadata()?.len() == file_size && paths::checksum(&existing)? == raw {
             return Ok(
-                json!({"status":"duplicate","message":"文件已存在","workID":e["id"],"title":e["title"],"language":e["language"]}),
+                json!({"status":"duplicate","message":"文件已存在","workID":e["id"],"title":e["title"],"language":e["language"],"sha":raw,"version":e["version"]}),
             );
         }
         if content.is_some() && !prints.contains_key(sha) && paths::checksum(&existing)? == sha {
@@ -453,6 +453,7 @@ fn import_file(home: &Path, a: &Value, cat: &Catalog, mut plan: Value) -> Result
         new.as_ref(),
         old.as_ref(),
     )?;
+    result["version"] = item["version"].clone();
     item["sha256"] = json!(raw);
     item["size"] = json!(file_size);
     item["source"] = json!(src.file_name().and_then(|n| n.to_str()).unwrap_or_default());
