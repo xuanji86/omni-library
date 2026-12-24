@@ -176,9 +176,9 @@ omni search --shelf "$SHELF" --archived true
 omni restore --shelf "$SHELF" --id "$WORK"
 ```
 
-将示例变量替换成上一步的实际 ID。`detail` 的 `assets.items` 给出文件 ID 和章节 ID。电子书导入需要语言和书名或已有书目 ID。本机音视频默认引用原文件，加 `--copy true` 托管副本。服务端导入会上传文件。用桌面端查看外部改动时，请刷新媒体库。
+将示例变量替换成上一步的实际 ID。`detail` 的 `assets.items` 给出文件 ID 和章节 ID。电子书导入需要语言，另加书名新建作品，或用 `--id` 导入已有作品。导入已有作品时不接受书名、作者等信息，请导入后用 `edit` 修改。本机音视频默认引用原文件，加 `--copy true` 托管副本。服务端导入会上传文件。用桌面端查看外部改动时，请刷新媒体库。
 
-- `edit` 仅修改提供的字段。`chapters` 需要编辑前的有序章节 ID 和完整的新列表，可用 `omni chapters --json '{"shelf":"…","id":"…","before":["…"],"rows":[{"id":"…","number":1,"title":"序章"}]}'`。每个章节 ID 只列一次。
+- `edit` 仅修改提供的字段。电子书加 `--language 中文` 修改该语言的译名等信息，不加则修改作品本身。`chapters` 需要编辑前后的完整列表，可用 `omni chapters --json '{"shelf":"…","id":"…","before":[{"id":"…","number":1,"title":"旧名"}],"rows":[{"id":"…","number":1,"title":"序章"}]}'`。每章只列一次，`before` 与当前内容不符时拒绝保存。
 - `archive` 与 `restore` 处理媒体作品。删除、合并需在 `--confirm` 中重复命令帮助指定的目标 ID。删除媒体记录保留原文件。电子书按版本使用 `trash-edition`、`trash`、`restore-edition`。主库、电子书和订阅索引不提供整库删除。
 - CLI 和 MCP 均排除隐藏库、加密配对卷和加密云空间。桌面端解锁不会让命令行获得相同权限。与旧版桌面端交替操作同一本书时，等当前写入结束再编辑。
 

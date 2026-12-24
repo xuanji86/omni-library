@@ -228,7 +228,7 @@ pub fn snapshot(home: &Path, mut state: Value, settings: Value) -> Result<Value>
                         w[k] = json!(n)
                     }
                 }
-                "title" | "author" | "cat" | "pub" | "series" => w[k] = v,
+                "title" | "author" | "cat" | "pub" | "series" | "isbn" => w[k] = v,
                 "cover" => w[k] = json!(format!("Books/.library/art/{}", v.as_str().unwrap_or(""))),
                 _ => {}
             }
@@ -317,6 +317,10 @@ pub fn shelf(home: &Path, mark: Option<&Value>) -> Result<Value> {
         };
         crate::require(valid, "无效书架操作")?;
         let item = match &mark["item"] {
+            // SQLite matches 0900001 to work 900001, but the shelf key is text.
+            Value::String(s) if kind != "series" => {
+                s.parse::<i64>().map_err(|_| "作品已不存在")?.to_string()
+            }
             Value::String(s) => s.clone(),
             Value::Number(n) if n.is_i64() => n.to_string(),
             _ => return Err("无效书架操作".into()),

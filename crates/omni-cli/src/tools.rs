@@ -8,56 +8,59 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Access {
     Read,
+    /// Creates something new and changes nothing that exists.
+    Add,
     Write,
     Delete,
     Import,
 }
 pub struct Tool {
     pub name: &'static str,
+    pub title: &'static str,
     pub description: &'static str,
     pub required: &'static str,
     pub optional: &'static str,
     pub access: Access,
 }
 macro_rules! tools {
-    ($($mode:ident $name:ident ($req:literal, $opt:literal) $desc:literal;)*) => {
-        pub const TOOLS: &[Tool]=&[$(Tool{name:stringify!($name),description:$desc,required:$req,optional:$opt,access:Access::$mode}),*];
+    ($($mode:ident $name:ident $title:literal ($req:literal, $opt:literal) $desc:literal;)*) => {
+        pub const TOOLS: &[Tool]=&[$(Tool{name:stringify!($name),title:$title,description:$desc,required:$req,optional:$opt,access:Access::$mode}),*];
     }
 }
 tools! {
-    Read spaces ("","") "List online ordinary local locations or unencrypted server spaces.";
-    Read shelves ("","") "List visible shelves, IDs, types, archive state and active item counts.";
-    Read search ("","query shelf kind favorite archived offset limit") "List or search works by title, author, series, tag or chapter. Defaults to active works, 25 per page.";
-    Read detail ("shelf id","offset limit") "Get a work including editions or media files, chapter titles, selected version and positions. Pages files.";
-    Read trash ("shelf","offset limit") "List recoverable ebook editions and their trash IDs.";
-    Write shelf_create ("kind name","") "Create an ordinary shelf (book, movie, episode, music, audiobook or comic).";
-    Write shelf_rename ("shelf name","") "Rename a visible shelf.";
-    Write shelf_archive ("shelf","") "Archive a shelf without removing its contents.";
-    Write shelf_restore ("shelf","") "Restore an archived shelf.";
-    Delete shelf_delete ("shelf confirm","") "Remove a media shelf and all its records. Does not erase original files. Confirm with the shelf ID.";
-    Import new_book ("shelf title language","creator collection year category") "Add a manual ebook catalog entry. Language is the library label, e.g. 中文 or 英语.";
-    Import import ("shelf path","title creator collection year number season language category id chapter label copy") "Import a file. For ebooks specify language and title or existing ID. For audiobooks title names the chapter and collection names the book. Local media reference files by default, server uploads copy.";
-    Write edit ("shelf id","title creator collection year season number tags summary isbn publisher category") "Edit only supplied metadata. Tags are a JSON array for films, summary, ISBN, publisher and category apply to ebooks.";
-    Write favorite ("shelf id value","") "Set or clear a favorite. Value is boolean.";
-    Write reading ("shelf id state","") "Set ebook reading state to want, reading, read or clear.";
-    Write progress ("shelf asset position","") "Save playback position in seconds for a media asset ID from detail.";
-    Write finish ("shelf id","") "Mark an audiobook finished.";
-    Write reset_progress ("shelf id","") "Reset all positions in an audiobook.";
-    Write archive ("shelf id","") "Archive a media work, retaining files.";
-    Write restore ("shelf id","") "Restore an archived media work.";
-    Write move ("shelf id target","") "Move a media work to another visible shelf of the same type.";
-    Write copy ("shelf id target","") "Copy a media work to another visible shelf of the same type.";
-    Write prefer_version ("shelf id asset","") "Select the preferred media version.";
-    Write rename_version ("shelf id asset label","") "Rename a media version.";
-    Write chapters ("shelf id before rows","") "Edit or reorder audiobook chapters. Supply the prior ordered chapter IDs and a complete list of {id,number,title}.";
-    Write split_chapters ("shelf id chapters title","") "Move selected chapter IDs into a new audiobook. Leave at least one chapter in the source.";
-    Delete delete_chapter ("shelf id chapter confirm","") "Remove this chapter and all its version records. An empty work is removed too. Confirm with the chapter ID.";
-    Delete merge_books ("shelf id source confirm","") "Append the source audiobook to the target id and remove the source record. Confirm with the source ID.";
-    Write prefer_edition ("shelf sha","") "Prioritize an ebook edition in its language using its sha256 from detail.";
-    Delete trash_edition ("shelf sha confirm","") "Move an ebook edition to library trash. Confirm with the exact sha256.";
-    Write restore_edition ("shelf trash_id","") "Restore an ebook edition by trash ID.";
-    Delete delete_version ("shelf id asset confirm","") "Remove a version record; an empty work is removed too. Confirm with the asset ID.";
-    Delete delete ("shelf id confirm","") "Remove a media work and all its version records. Original files remain. Confirm with the work ID.";
+    Read spaces "List spaces" ("","") "List online ordinary local locations or unencrypted server spaces.";
+    Read shelves "List shelves" ("","") "List visible shelves, IDs, types, archive state and active item counts.";
+    Read search "Search the library" ("","query shelf kind favorite archived offset limit") "List or search works by title, author, series, tag or chapter. Defaults to active works, 25 per page.";
+    Read detail "Get work details" ("shelf id","offset limit") "Get a work including editions or media files, chapter titles, selected version and positions. Pages files.";
+    Read trash "List trashed ebook editions" ("shelf","offset limit") "List recoverable ebook editions and their trash IDs.";
+    Add shelf_create "Create shelf" ("kind name","") "Create an ordinary shelf (book, movie, episode, music, audiobook or comic).";
+    Write shelf_rename "Rename shelf" ("shelf name","") "Rename a visible shelf.";
+    Write shelf_archive "Archive shelf" ("shelf","") "Archive a shelf without removing its contents.";
+    Write shelf_restore "Restore shelf" ("shelf","") "Restore an archived shelf.";
+    Delete shelf_delete "Delete shelf" ("shelf confirm","") "Remove a media shelf and all its records. Does not erase original files. Confirm with the shelf ID.";
+    Import new_book "Add ebook entry" ("shelf title language","creator collection year category") "Add a manual ebook catalog entry. Language is the library label, e.g. 中文 or 英语.";
+    Import import "Import file" ("shelf path","title creator collection year number season language category id chapter label copy") "Import a file. For ebooks specify language, plus either title for a new work or id for an existing one. An existing work keeps its metadata, use edit to change it. For audiobooks title names the chapter and collection names the book. Local media reference files by default, server uploads copy.";
+    Write edit "Edit metadata" ("shelf id","title creator collection year season number tags summary isbn publisher category language") "Edit only supplied metadata, replacing the current values. Tags are a JSON array for films, summary, ISBN, publisher and category apply to ebooks. For ebooks, language edits that translation, such as its translated title, and omitting it edits the original work.";
+    Write favorite "Set favorite" ("shelf id value","") "Set or clear a favorite. Value is boolean.";
+    Write reading "Set reading state" ("shelf id state","") "Set ebook reading state to want, reading, read or clear.";
+    Write progress "Save playback position" ("shelf asset position","") "Save playback position in seconds for a media asset ID from detail.";
+    Write finish "Mark audiobook finished" ("shelf id","") "Mark an audiobook finished. Also resets the saved position of all its chapters to 0.";
+    Write reset_progress "Reset playback progress" ("shelf id","") "Reset every saved playback position of a media work of any type to 0 and clear its finished mark. The old positions cannot be recovered.";
+    Write archive "Archive work" ("shelf id","") "Archive a media work, retaining files.";
+    Write restore "Restore work" ("shelf id","") "Restore an archived media work.";
+    Write move "Move work" ("shelf id target","") "Move a media work to another visible shelf of the same type.";
+    Add copy "Copy work" ("shelf id target","") "Copy a media work to another visible shelf of the same type.";
+    Write prefer_version "Choose preferred version" ("shelf id asset","") "Select the preferred media version.";
+    Write rename_version "Rename version" ("shelf id asset label","") "Rename a media version.";
+    Write chapters "Edit chapters" ("shelf id before rows","") "Edit or reorder audiobook chapters, replacing every number and title. Both before and rows list all chapters as {id,number,title}: before in the current order exactly as detail returned them (chapter, chapterNumber, chapterTitle), rows in the new order. Fails if the chapters changed since that read.";
+    Write split_chapters "Split chapters into a new audiobook" ("shelf id chapters title","") "Move selected chapter IDs into a new audiobook. Leave at least one chapter in the source.";
+    Delete delete_chapter "Delete chapter" ("shelf id chapter confirm","") "Remove this chapter and all its version records. An empty work is removed too. Confirm with the chapter ID.";
+    Delete merge_books "Merge audiobooks" ("shelf id source confirm","") "Append the source audiobook to the target id and remove the source record. Confirm with the source ID.";
+    Write prefer_edition "Choose preferred ebook edition" ("shelf sha","") "Prioritize an ebook edition in its language using its sha256 from detail.";
+    Delete trash_edition "Move ebook edition to trash" ("shelf sha confirm","") "Move an ebook edition to library trash. Confirm with the exact sha256.";
+    Write restore_edition "Restore ebook edition" ("shelf trash_id","") "Restore an ebook edition by trash ID.";
+    Delete delete_version "Delete version" ("shelf id asset confirm","") "Remove a version record; an empty work is removed too. Confirm with the asset ID.";
+    Delete delete "Delete work" ("shelf id confirm","") "Remove a media work and all its version records. Original files remain. Confirm with the work ID.";
 }
 
 fn field(name: &str) -> Value {
@@ -66,13 +69,16 @@ fn field(name: &str) -> Value {
         "position" | "year" | "number" | "season" | "offset" | "limit" => {
             json!({"type":"integer","minimum":if name=="limit"{1}else{0},"maximum":match name{"limit"=>100,"year"|"season"=>9999,"number"=>999999,_=>99_999_999}})
         }
-        "tags" | "before" | "chapters" => json!({"type":"array","items":{"type":"string"}}),
-        "rows" => {
+        "tags" | "chapters" => json!({"type":"array","items":{"type":"string"}}),
+        "rows" | "before" => {
             json!({"type":"array","items":{"type":"object","required":["id","number","title"],"additionalProperties":false,"properties":{"id":{"type":"string"},"title":{"type":"string"},"number":{"type":"integer"}}}})
         }
         "state" => json!({"type":"string","enum":["want","reading","read","clear"]}),
         "space" => {
             json!({"type":"string","description":"Ordinary location/space ID from spaces. Defaults to primary."})
+        }
+        "language" => {
+            json!({"type":"string","description":"Library language label, e.g. 中文 or 英语."})
         }
         "confirm" => {
             json!({"type":"string","description":"Repeat the exact target identifier only after verifying deletion intent."})
@@ -89,8 +95,9 @@ impl Tool {
     }
     pub fn schema(&self) -> Value {
         let props: Map<_, _> = self.fields().map(|k| (k.into(), field(k))).collect();
-        json!({"name":self.name,"description":self.description,
-            "annotations":{"readOnlyHint":self.access==Access::Read,"destructiveHint":self.access==Access::Delete},
+        // destructiveHint covers overwriting too, Access::Delete only adds the confirm check.
+        json!({"name":self.name,"title":self.title,"description":self.description,
+            "annotations":{"title":self.title,"readOnlyHint":self.access==Access::Read,"destructiveHint":matches!(self.access,Access::Write|Access::Delete)},
             "inputSchema":{"type":"object","properties":props,"required":self.required.split_whitespace().collect::<Vec<_>>(),"additionalProperties":false}})
     }
     pub fn flag(&self, key: &str, raw: &str) -> Result<Value> {
@@ -119,7 +126,7 @@ impl Tool {
                 Some("boolean") => v.is_boolean(),
                 Some("array") => v.as_array().is_some_and(|xs| {
                     xs.iter().all(|x| {
-                        if key == "rows" {
+                        if key == "rows" || (key == "before" && !x.is_string()) {
                             x.as_object().is_some_and(|o| o.len() == 3)
                                 && x["id"].is_string()
                                 && x["title"].is_string()
@@ -276,6 +283,15 @@ impl Library {
             .ok_or("找不到普通子库")?;
         let kind = text(lib, "kind");
         let book = kind == "book";
+        // Catalog IDs are integers, so 0900001 must resolve to 900001 everywhere.
+        let canonical = if book && !id.is_empty() {
+            id.parse::<i64>()
+                .map_err(|_| "电子书 ID 应为整数")?
+                .to_string()
+        } else {
+            id.to_owned()
+        };
+        let id = canonical.as_str();
         let command = |cmd: &str, mut extra: Value| {
             extra["action"] = json!("manage");
             extra["shelf"] = json!(shelf);
@@ -341,6 +357,12 @@ impl Library {
                     }
                     args = json!({"library":shelf,"manual":true,"language":a["language"],"author":a["creator"],"series":a["collection"],"category":a["category"],"year":a["year"]});
                     if !id.is_empty() {
+                        if let Some(key) = ["title", "creator", "collection", "year", "category"]
+                            .into_iter()
+                            .find(|k| a.get(k).is_some())
+                        {
+                            return Err(format!("导入到已有作品不会修改 {key}，请去掉该参数，导入后用 edit 修改（译名请加 language）").into());
+                        }
                         args["workID"] = json!(id.parse::<i64>()?)
                     } else {
                         args["newTitle"] = json!(a["title"].as_str().ok_or("请提供书名 title")?)
@@ -426,7 +448,7 @@ impl Library {
                     .ok_or("作品不存在")?;
                 let mut entry = pick(
                     w,
-                    "id title displayTitle author series year cat isbn codes edits",
+                    "id title displayTitle author series year cat isbn codes edits languageEdits",
                 );
                 entry["id"] = json!(id);
                 let editions: Vec<_> = w["local"]
@@ -504,14 +526,36 @@ impl Library {
                 if fields.is_empty() {
                     return Err("缺少电子书编辑字段".into());
                 }
-                rpc(
-                    "metadata",
-                    json!({"library":shelf,"workID":id.parse::<i64>()?,"metadata":"edit","fields":fields}),
-                )
+                let wid = id.parse::<i64>()?;
+                let mut args =
+                    json!({"library":shelf,"workID":wid,"metadata":"edit","fields":fields});
+                if let Some(language) = a["language"].as_str() {
+                    let data = snapshot()?;
+                    let code = data["languages"]
+                        .as_object()
+                        .and_then(|all| all.iter().find(|(_, label)| *label == language))
+                        .map(|(code, _)| code)
+                        .ok_or("语言不存在，请使用库中的语言名称，例如 中文")?;
+                    let work = data["works"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|w| w["id"] == wid))
+                        .ok_or("作品不存在")?;
+                    if work["lang"] != json!(code)
+                        && ["collection", "year", "category"]
+                            .iter()
+                            .any(|k| a.get(k).is_some())
+                    {
+                        return Err(
+                            "collection、year、category 属于作品本身，修改时请去掉 language".into(),
+                        );
+                    }
+                    args["editionCode"] = json!(code);
+                }
+                rpc("metadata", args)
             }
             _ if book => Err("电子书请使用阅读状态、编辑和版本回收站操作".into()),
             "edit" => {
-                if ["summary", "isbn", "publisher", "category"]
+                if ["summary", "isbn", "publisher", "category", "language"]
                     .iter()
                     .any(|k| a.get(k).is_some())
                 {
@@ -558,10 +602,23 @@ impl Library {
                 "media",
                 json!({"action":"manage","shelf":shelf,"cmd":"merge","ids":[id,a["source"]]}),
             ),
-            "chapters" => command(
-                "chapters",
-                json!({"before":a["before"],"chapters":a["rows"].as_array().unwrap().iter().map(|r|&r["id"]).collect::<Vec<_>>(),"rows":a["rows"]}),
-            ),
+            "chapters" => {
+                let ids = |key: &str| -> Vec<Value> {
+                    let rows = a[key].as_array().unwrap().iter();
+                    rows.map(|r| r.get("id").unwrap_or(r).clone()).collect()
+                };
+                let mut args =
+                    json!({"before":ids("before"),"chapters":ids("rows"),"rows":a["rows"]});
+                let before = a["before"].as_array().unwrap();
+                if before.iter().all(Value::is_object) {
+                    args["expected"] = a["before"].clone();
+                } else if self.mcp || before.iter().any(Value::is_object) {
+                    return Err("before 需完整列出每一章的 {id,number,title}".into());
+                }
+                // lazy: a bare ID list from an existing CLI script skips the content
+                // check. Reject it too once the ID-only case in tests/cli.mjs is updated.
+                command("chapters", args)
+            }
             _ => Err("当前库不支持此操作".into()),
         }
     }

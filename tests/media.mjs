@@ -609,6 +609,33 @@ try {
   await click('保存章节')
   await p.locator('dialog').waitFor({ state: 'hidden' })
   assert.equal((await bookState()).assets[1].chapterTitle, '序曲修订')
+  // Another client renames a chapter while this editor is open.
+  await click('章节管理')
+  const listed = (await bookState()).assets.map((a) => ({
+    id: a.chapter,
+    number: a.chapterNumber,
+    title: a.chapterTitle,
+  }))
+  const ids = listed.map((r) => r.id)
+  await rpc('media', {
+    action: 'manage',
+    cmd: 'chapters',
+    shelf: (await bookState()).library,
+    ids: [trilogy[0].id],
+    before: ids,
+    chapters: ids,
+    rows: listed.map((r, i) => (i === 2 ? { ...r, title: '他处修订' } : r)),
+  })
+  await titles.first().fill('过期修改')
+  await click('保存章节')
+  await p.getByRole('alert').filter({ hasText: '章节内容已变化，请刷新' }).waitFor()
+  assert.deepEqual(
+    (await bookState()).assets.map((a) => a.chapterTitle),
+    [listed[0].title, '序曲修订', '他处修订'],
+  )
+  p.once('dialog', (d) => d.accept())
+  await click('关闭')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
   await btn('听见群岛').click({ button: 'right' })
   await p.screenshot({ path: path.join(out, 'management.png') })
   p.once('dialog', (d) => d.dismiss())

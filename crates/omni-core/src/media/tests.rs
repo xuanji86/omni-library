@@ -447,6 +447,34 @@ fn management_audiobooks() -> Result<()> {
     act("chapters", reorder.clone())?;
     assert!(act("chapters", reorder).is_err());
     assert_eq!(view()?["items"][0]["assets"][0]["chapterTitle"], "改名");
+    // Two clients edit different chapters from one snapshot. Whoever saves
+    // second must be refused, in either order, instead of undoing the first.
+    for order in [[0, 1], [1, 0]] {
+        let files = view()?["items"][0]["assets"].clone();
+        let read: Vec<_> = files
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| json!({"id":f["chapter"],"number":f["chapterNumber"],"title":f["chapterTitle"]}))
+            .collect();
+        let ids: Vec<_> = read.iter().map(|r| r["id"].clone()).collect();
+        let save = |n: usize| {
+            let mut rows = read.clone();
+            rows[n]["title"] = json!(format!("客户端 {n}{order:?}"));
+            act(
+                "chapters",
+                json!({"before":ids,"expected":read,"chapters":ids,"rows":rows}),
+            )
+        };
+        save(order[0])?;
+        assert!(save(order[1]).is_err());
+        let kept = view()?["items"][0]["assets"].clone();
+        assert_eq!(
+            kept[order[0]]["chapterTitle"],
+            format!("客户端 {}{order:?}", order[0])
+        );
+        assert_eq!(kept[order[1]]["chapterTitle"], read[order[1]]["title"]);
+    }
     act("finish", json!({}))?;
     assert_eq!(view()?["items"][0]["finished"], true);
     act("reset", json!({}))?;

@@ -364,6 +364,7 @@ export function MediaManager({
                   apply('chapters', {
                     rows,
                     before: original.map((r) => r.id),
+                    expected: original,
                     chapters: rows.map((r) => r.id),
                   })
                 }
