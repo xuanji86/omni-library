@@ -111,6 +111,17 @@ fn chapters(db: &Connection, book: &str, a: &Value, cmd: &str) -> Result<Option<
                 ids.len() == original.len() && a["before"] == json!(original),
                 "章节列表已变化，请刷新",
             )?;
+            // IDs alone cannot reveal a retitled or renumbered chapter, and rows
+            // overwrite every one. 0.4.9 clients do not send the content they read.
+            if let Some(expected) = a.get("expected") {
+                let actual = db
+                    .prepare("SELECT id,number,title FROM audio_chapters WHERE book=? ORDER BY number,rowid")?
+                    .query_map([book], |r| {
+                        Ok(json!({"id":r.get::<_,String>(0)?,"number":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?}))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                require(*expected == json!(actual), "章节内容已变化，请刷新")?;
+            }
             let rows = a["rows"].as_array().ok_or("缺少章节信息")?;
             require(rows.len() == ids.len(), "章节数不符")?;
             let mut update =
