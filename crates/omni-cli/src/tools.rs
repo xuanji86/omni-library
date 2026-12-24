@@ -39,7 +39,7 @@ tools! {
     Write shelf_restore "Restore shelf" ("shelf","") "Restore an archived shelf.";
     Delete shelf_delete "Delete shelf" ("shelf confirm","") "Remove a media shelf and all its records. Does not erase original files. Confirm with the shelf ID.";
     Import new_book "Add ebook entry" ("shelf title language","creator collection year category") "Add a manual ebook catalog entry. Language is the library label, e.g. 中文 or 英语.";
-    Import import "Import file" ("shelf path","title creator collection year number season language category id chapter label copy") "Import a file. For ebooks specify language, plus either title for a new work or id for an existing one. An existing work keeps its metadata, use edit to change it. For audiobooks title names the chapter and collection names the book. Local media reference files by default, server uploads copy.";
+    Import import "Import file" ("shelf path","title creator collection year number season language category id chapter label copy replace") "Import a file. For ebooks specify language, plus either title for a new work or id for an existing one, or replace alone to swap an edition for a newer file. An existing work keeps its metadata, use edit to change it. For audiobooks title names the chapter and collection names the book. Local media reference files by default, server uploads copy.";
     Write edit "Edit metadata" ("shelf id","title creator collection year season number tags summary isbn publisher category language") "Edit only supplied metadata, replacing the current values. Tags are a JSON array for films, summary, ISBN, publisher and category apply to ebooks. For ebooks, language edits that translation, such as its translated title, and omitting it edits the original work.";
     Write favorite "Set favorite" ("shelf id value","") "Set or clear a favorite. Value is boolean.";
     Write reading "Set reading state" ("shelf id state","") "Set ebook reading state to want, reading, read or clear.";
@@ -63,27 +63,87 @@ tools! {
     Delete delete "Delete work" ("shelf id confirm","") "Remove a media work and all its version records. Original files remain. Confirm with the work ID.";
 }
 
-fn field(name: &str) -> Value {
-    match name {
-        "value" | "favorite" | "archived" | "copy" => json!({"type":"boolean"}),
-        "position" | "year" | "number" | "season" | "offset" | "limit" => {
-            json!({"type":"integer","minimum":if name=="limit"{1}else{0},"maximum":match name{"limit"=>100,"year"|"season"=>9999,"number"=>999999,_=>99_999_999}})
+const KINDS: [&str; 6] = ["book", "movie", "episode", "music", "audiobook", "comic"];
+
+fn field(tool: &str, name: &str) -> Value {
+    let number = |min: u32, max: u32, about: &str| json!({"type":"integer","minimum":min,"maximum":max,"description":about});
+    let flag = |about: &str| json!({"type":"boolean","description":about});
+    let about = match name {
+        "limit" => return number(1, 100, "Items per page, 25 by default."),
+        "offset" => {
+            return number(
+                0,
+                99_999_999,
+                "Items to skip. Pass next from the previous page.",
+            )
         }
-        "tags" | "chapters" => json!({"type":"array","items":{"type":"string"}}),
+        "position" => return number(0, 99_999_999, "Seconds from the start."),
+        "year" => return number(0, 9999, "Four digits, 1000 to 2999 for ebooks."),
+        "season" => return number(0, 9999, "Season of an episode."),
+        "number" => return number(0, 999_999, "Episode, track or chapter number."),
+        "value" => return flag("true to set, false to clear."),
+        "favorite" => return flag("true for favorites only, false for the rest."),
+        "archived" => return flag("true to list archived works instead of active ones."),
+        "copy" => return flag("true to store a managed copy, false to reference the local file."),
+        "tags" => {
+            return json!({"type":"array","items":{"type":"string"},"description":"Complete list of film tags."})
+        }
+        "chapters" => {
+            return json!({"type":"array","items":{"type":"string"},"description":"Chapter IDs from detail."})
+        }
         "rows" | "before" => {
-            json!({"type":"array","items":{"type":"object","required":["id","number","title"],"additionalProperties":false,"properties":{"id":{"type":"string"},"title":{"type":"string"},"number":{"type":"integer"}}}})
+            return json!({"type":"array","items":{"type":"object","required":["id","number","title"],"additionalProperties":false,"properties":{"id":{"type":"string"},"title":{"type":"string"},"number":{"type":"integer","minimum":0,"maximum":999_999}}}})
         }
-        "state" => json!({"type":"string","enum":["want","reading","read","clear"]}),
-        "space" => {
-            json!({"type":"string","description":"Ordinary location/space ID from spaces. Defaults to primary."})
+        "state" => return json!({"type":"string","enum":["want","reading","read","clear"]}),
+        "kind" => {
+            // Subscribed indexes can be searched but not created here.
+            let extra = (tool == "search").then_some("index");
+            return json!({"type":"string","enum":KINDS.into_iter().chain(extra).collect::<Vec<_>>(),"description":"Shelf type."});
         }
-        "language" => {
-            json!({"type":"string","description":"Library language label, e.g. 中文 or 英语."})
+        "space" => "Ordinary location/space ID from spaces. Defaults to primary.",
+        "shelf" => "Shelf ID from shelves.",
+        "id" => "Work ID from search.",
+        "asset" => "Media file ID from detail.",
+        "sha" => "Edition sha256 from detail.",
+        "trash_id" => "trashID from trash.",
+        "chapter" => "Chapter ID from detail.",
+        "source" => "ID of the audiobook that is merged in and removed.",
+        "target" => "ID of the destination shelf.",
+        "query" => "Words that must all match, ignoring case.",
+        "creator" => "Author, artist, narrator or director.",
+        "collection" => "Series of a book or film, show name, album, or title of an audiobook.",
+        "category" => "Ebook category, e.g. 小说.",
+        "label" => "Version label.",
+        "path" => "Local file to import.",
+        "replace" => {
+            "sha256 of the ebook edition this file replaces. It moves to library trash after the import, and id and language default to its own."
         }
+        "language" => "Library language label, e.g. 中文 or 英语.",
         "confirm" => {
-            json!({"type":"string","description":"Repeat the exact target identifier only after verifying deletion intent."})
+            "Repeat the exact target identifier only after verifying deletion intent."
         }
-        _ => json!({"type":"string"}),
+        _ => return json!({"type":"string"}),
+    };
+    json!({"type":"string","description":about})
+}
+fn expected(spec: &Value) -> String {
+    match spec["type"].as_str() {
+        Some("integer") => format!("{}–{} 的整数", spec["minimum"], spec["maximum"]),
+        Some("boolean") => "true 或 false".into(),
+        Some("array") if spec["items"]["type"] == "object" => {
+            "由 {id,number,title} 组成的 JSON 数组，number 为 0–999999 的整数".into()
+        }
+        Some("array") => "JSON 文本数组".into(),
+        _ => match spec["enum"].as_array() {
+            Some(all) => format!(
+                "以下之一：{}",
+                all.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            ),
+            None => "非空文本".into(),
+        },
     }
 }
 impl Tool {
@@ -94,31 +154,39 @@ impl Tool {
             .chain((self.name != "spaces").then_some("space"))
     }
     pub fn schema(&self) -> Value {
-        let props: Map<_, _> = self.fields().map(|k| (k.into(), field(k))).collect();
+        let props: Map<_, _> = self
+            .fields()
+            .map(|k| (k.into(), field(self.name, k)))
+            .collect();
         // destructiveHint covers overwriting too, Access::Delete only adds the confirm check.
         json!({"name":self.name,"title":self.title,"description":self.description,
             "annotations":{"title":self.title,"readOnlyHint":self.access==Access::Read,"destructiveHint":matches!(self.access,Access::Write|Access::Delete)},
             "inputSchema":{"type":"object","properties":props,"required":self.required.split_whitespace().collect::<Vec<_>>(),"additionalProperties":false}})
     }
     pub fn flag(&self, key: &str, raw: &str) -> Result<Value> {
-        if field(key)["type"] == "string" {
+        let spec = field(self.name, key);
+        if spec["type"] == "string" {
             Ok(json!(raw))
         } else {
-            Ok(serde_json::from_str(raw)?)
+            serde_json::from_str(raw)
+                .map_err(|_| format!("参数 {key} 应为{}", expected(&spec)).into())
         }
     }
     pub fn validate(&self, args: &Value) -> Result<()> {
         let obj = args.as_object().ok_or("工具参数必须是 JSON 对象")?;
-        for name in self.required.split_whitespace() {
-            if !obj.contains_key(name) {
-                return Err(format!("缺少参数 {name}").into());
-            }
+        let missing: Vec<_> = self
+            .required
+            .split_whitespace()
+            .filter(|k| !obj.contains_key(*k))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("缺少参数 {}", missing.join("、")).into());
         }
         for (key, v) in obj {
             if !self.fields().any(|k| k == key) {
                 return Err(format!("不支持的参数 {key}").into());
             }
-            let spec = field(key);
+            let spec = field(self.name, key);
             let valid = match spec["type"].as_str() {
                 Some("integer") => v.as_u64().is_some_and(|n| {
                     n >= spec["minimum"].as_u64().unwrap() && n <= spec["maximum"].as_u64().unwrap()
@@ -130,7 +198,7 @@ impl Tool {
                             x.as_object().is_some_and(|o| o.len() == 3)
                                 && x["id"].is_string()
                                 && x["title"].is_string()
-                                && x["number"].is_u64()
+                                && x["number"].as_u64().is_some_and(|n| n <= 999_999)
                         } else {
                             x.is_string()
                         }
@@ -139,13 +207,19 @@ impl Tool {
                 _ => {
                     v.as_str().is_some_and(|s| {
                         !s.contains('\0')
-                            && (!self.required.split_whitespace().any(|k| k == key)
-                                || !s.trim().is_empty())
+                            // An empty identifier, often an unset shell variable, must
+                            // not widen the target. Editable text can be cleared.
+                            && (!s.trim().is_empty()
+                                || !self.required.split_whitespace().any(|k| k == key)
+                                    && !matches!(
+                                        key.as_str(),
+                                        "space" | "shelf" | "id" | "chapter" | "language" | "replace"
+                                    ))
                     }) && spec["enum"].as_array().is_none_or(|all| all.contains(v))
                 }
             };
             if !valid {
-                return Err(format!("参数 {key} 格式或取值错误").into());
+                return Err(format!("参数 {key} 应为{}", expected(&spec)).into());
             }
         }
         if self.access == Access::Delete {
@@ -179,12 +253,67 @@ fn page(rows: &[Value], a: &Value) -> Value {
     let end = (offset + limit).min(rows.len());
     json!({"total":rows.len(),"items":&rows[offset.min(end)..end],"next":(end<rows.len()).then_some(end)})
 }
-fn pick(v: &Value, keys: &str) -> Value {
+pub fn pick(v: &Value, keys: &str) -> Value {
     Value::Object(
         keys.split_whitespace()
             .filter_map(|key| v.get(key).map(|x| (key.to_string(), x.clone())))
             .collect(),
     )
+}
+fn edition(data: &Value, sha: &str) -> Option<Value> {
+    let works = data["works"].as_array()?.iter();
+    works
+        .filter_map(|w| w["local"].as_array())
+        .flatten()
+        .find(|e| e["sha256"] == sha)
+        .cloned()
+}
+fn siblings<'a>(data: &'a Value, e: &Value) -> Vec<&'a Value> {
+    let works = data["works"].as_array().into_iter().flatten();
+    works
+        .filter(|w| w["id"] == e["id"])
+        .filter_map(|w| w["local"].as_array())
+        .flatten()
+        .filter(|x| x["language"] == e["language"])
+        .collect()
+}
+/// Finish `import --replace`: the new file takes the old one's place and
+/// the old one goes to trash last, so a failure never loses an edition.
+fn swap(
+    answer: &Value,
+    old: &Value,
+    snapshot: &dyn Fn() -> Result<Value>,
+    manage: &dyn Fn(&str, &Value) -> Result<Value>,
+) -> Result<()> {
+    if answer["sha"] == old["sha256"] {
+        return Err("新文件与要替换的版本完全相同，未做改动".into());
+    }
+    // A retry after an interrupted replacement finds the file already imported.
+    let same = answer["workID"] == old["id"] && answer["language"] == old["language"];
+    if !same || !matches!(text(answer, "status"), "imported" | "duplicate") {
+        return Err(format!(
+            "未替换：{}（作品 {}，{}）",
+            text(answer, "message"),
+            answer["workID"],
+            text(answer, "language")
+        )
+        .into());
+    }
+    let finish = || -> Result<()> {
+        let data = snapshot()?;
+        let all = siblings(&data, old);
+        let new = all
+            .iter()
+            .find(|e| e["sha256"] == answer["sha"])
+            .ok_or("未找到新版本")?;
+        if all.first().is_some_and(|e| e["sha256"] == old["sha256"]) {
+            manage("primary", new)?;
+        }
+        manage("trash", old).map(|_| ())
+    };
+    finish().map_err(|e| {
+        format!("新文件已导入，但旧版未移入回收站：{e}。可重新执行同一命令完成替换").into()
+    })
 }
 impl Library {
     pub fn allowed(&self, t: &Tool) -> bool {
@@ -225,6 +354,16 @@ impl Library {
                     args["kind"] = json!(kind)
                 }
                 let all = rpc("libraries", args)?;
+                if !shelf.is_empty() {
+                    // An unknown shelf must not read as an empty one.
+                    let found = all["libraries"]
+                        .as_array()
+                        .and_then(|ls| ls.iter().find(|l| l["id"] == shelf && l["hidden"] != true))
+                        .ok_or("找不到普通子库，请用 shelves 查看 ID")?;
+                    if found["archived"] == true {
+                        return Err("请先恢复子库".into());
+                    }
+                }
                 let query = text(&a, "query").to_lowercase();
                 let mut rows = vec![];
                 for w in all["items"].as_array().ok_or("无效的作品列表")? {
@@ -280,7 +419,7 @@ impl Library {
         let lib = list
             .as_array()
             .and_then(|ls| ls.iter().find(|l| l["id"] == shelf && l["hidden"] != true))
-            .ok_or("找不到普通子库")?;
+            .ok_or("找不到普通子库，请用 shelves 查看 ID")?;
         let kind = text(lib, "kind");
         let book = kind == "book";
         // Catalog IDs are integers, so 0900001 must resolve to 900001 everywhere.
@@ -315,6 +454,12 @@ impl Library {
             return Err("请先恢复子库".into());
         }
         let snapshot = || rpc("bootstrap", json!({"library":shelf}));
+        let manage = |mode: &str, e: &Value| {
+            rpc(
+                "manage",
+                json!({"library":shelf,"manage":mode,"sourceID":e["id"],"editionFile":e["file"],"sha":e["sha256"],"trashID":e["trashID"]}),
+            )
+        };
         let work = || -> Result<Value> {
             let mut data = rpc("libraries", json!({"action":"browse","kind":kind}))?;
             let row = data["items"]
@@ -350,20 +495,43 @@ impl Library {
                 } else {
                     None
                 };
+                let old = match a["replace"].as_str() {
+                    Some(_) if !book => return Err("replace 仅适用于电子书版本".into()),
+                    Some(sha) => Some(edition(&snapshot()?, sha).ok_or("要替换的版本不存在")?),
+                    None => None,
+                };
+                if let Some(old) = &old {
+                    if (!id.is_empty() && old["id"].as_i64() != id.parse().ok())
+                        || (a["language"].is_string() && a["language"] != old["language"])
+                    {
+                        return Err(format!(
+                            "要替换的版本属于作品 {}（{}），与 id 或 language 不符",
+                            old["id"],
+                            text(old, "language")
+                        )
+                        .into());
+                    }
+                }
                 let mut args = pick(&a, "title year number season label collection creator");
                 let op = if book {
-                    if !a["language"].is_string() {
+                    let language = old.as_ref().unwrap_or(&a)["language"].clone();
+                    if !language.is_string() {
                         return Err("电子书需提供 language，例如 中文".into());
                     }
-                    args = json!({"library":shelf,"manual":true,"language":a["language"],"author":a["creator"],"series":a["collection"],"category":a["category"],"year":a["year"]});
-                    if !id.is_empty() {
+                    let work = match &old {
+                        Some(old) => old["id"].as_i64(),
+                        None if id.is_empty() => None,
+                        None => Some(id.parse::<i64>()?),
+                    };
+                    args = json!({"library":shelf,"manual":true,"language":language,"author":a["creator"],"series":a["collection"],"category":a["category"],"year":a["year"]});
+                    if let Some(work) = work {
                         if let Some(key) = ["title", "creator", "collection", "year", "category"]
                             .into_iter()
                             .find(|k| a.get(k).is_some())
                         {
                             return Err(format!("导入到已有作品不会修改 {key}，请去掉该参数，导入后用 edit 修改（译名请加 language）").into());
                         }
-                        args["workID"] = json!(id.parse::<i64>()?)
+                        args["workID"] = json!(work)
                     } else {
                         args["newTitle"] = json!(a["title"].as_str().ok_or("请提供书名 title")?)
                     }
@@ -388,10 +556,20 @@ impl Library {
                     "media_add"
                 };
                 let answer = self.backend.call(space, op, args, file.as_deref())?;
-                Ok(pick(
+                let mut result = pick(
                     &answer,
-                    "status message workID title language id asset archived",
-                ))
+                    "status message workID title language version id asset archived",
+                );
+                if let Some(sha) = answer.get("sha") {
+                    result["sha256"] = sha.clone();
+                }
+                if let Some(old) = old {
+                    swap(&answer, &old, &snapshot, &manage)?;
+                    result["status"] = json!("replaced");
+                    result["message"] = json!("已替换，旧版已移入回收站");
+                    result["replaced"] = old["sha256"].clone();
+                }
+                Ok(result)
             }
             "trash" | "trash_edition" | "restore_edition" | "prefer_edition" if book => {
                 let data = snapshot()?;
@@ -405,39 +583,21 @@ impl Library {
                         .collect();
                     return Ok(page(&rows, &a));
                 }
-                let entries = if restore {
+                let e = if restore {
                     data["trash"]
                         .as_array()
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
+                        .and_then(|rows| rows.iter().find(|e| e["trashID"] == a["trash_id"]))
+                        .cloned()
                 } else {
-                    data["works"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|w| w["local"].as_array().into_iter().flatten())
-                        .collect()
-                };
-                let e = entries
-                    .into_iter()
-                    .find(|e| {
-                        if restore {
-                            e["trashID"] == a["trash_id"]
-                        } else {
-                            e["sha256"] == a["sha"]
-                        }
-                    })
-                    .ok_or("版本不存在")?;
+                    edition(&data, text(&a, "sha"))
+                }
+                .ok_or("版本不存在")?;
                 let mode = match name {
                     "trash_edition" => "trash",
                     "restore_edition" => "restore",
                     _ => "primary",
                 };
-                rpc(
-                    "manage",
-                    json!({"library":shelf,"manage":mode,"sourceID":e["id"],"editionFile":e["file"],"sha":e["sha256"],"trashID":e["trashID"]}),
-                )
+                manage(mode, &e)
             }
             "detail" if book => {
                 let data = snapshot()?;
@@ -525,6 +685,12 @@ impl Library {
                 }
                 if fields.is_empty() {
                     return Err("缺少电子书编辑字段".into());
+                }
+                if a["year"]
+                    .as_u64()
+                    .is_some_and(|y| !(1000..3000).contains(&y))
+                {
+                    return Err("电子书的 year 应为 1000–2999".into());
                 }
                 let wid = id.parse::<i64>()?;
                 let mut args =

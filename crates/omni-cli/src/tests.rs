@@ -253,3 +253,157 @@ fn mcp_chapter_edits_require_the_content_that_was_read() -> Result<()> {
     assert_eq!(read()?, one);
     Ok(())
 }
+
+fn pdf(dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf> {
+    let path = dir.join(name);
+    let mut data = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/note.pdf"
+    ))?;
+    // Readers ignore bytes after the end marker, so every name is a distinct file.
+    data.extend_from_slice(format!("\n% {name}\n").as_bytes());
+    fs::write(&path, data)?;
+    Ok(path)
+}
+
+#[test]
+fn replace_swaps_one_edition_and_keeps_the_old_file_recoverable() -> Result<()> {
+    let (tmp, lib) = library(false)?;
+    let add = |name: &str, extra: Value| -> Result<Value> {
+        let mut a = json!({"shelf":"main","path":pdf(tmp.path(), name)?});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        lib.call("import", a)
+    };
+    let first = add("en.pdf", json!({"title":"Notes","language":"英语"}))?;
+    let id = first["workID"].to_string();
+    assert_eq!(first["version"], 1);
+    let zh = |name: &str| add(name, json!({"id":id,"language":"中文"}));
+    let (one, two) = (zh("zh1.pdf")?, zh("zh2.pdf")?);
+    assert_eq!((&one["version"], &two["version"]), (&json!(1), &json!(2)));
+    let editions = || -> Result<Vec<(Value, Value)>> {
+        let d = lib.call("detail", json!({"shelf":"main","id":id}))?;
+        let rows = d["editions"]["items"].as_array().unwrap().iter();
+        Ok(rows
+            .filter(|e| e["language"] == "中文")
+            .map(|e| (e["version"].clone(), e["sha256"].clone()))
+            .collect())
+    };
+    let trash = || lib.call("trash", json!({"shelf":"main"}));
+    let sha = |v: &Value| json!({"replace":v["sha256"]});
+
+    // The replaced edition was the preferred one, so its successor is too.
+    let three = add("zh3.pdf", sha(&one))?;
+    assert_eq!(three["status"], "replaced");
+    assert_eq!(three["replaced"], one["sha256"]);
+    assert_eq!(
+        editions()?,
+        [
+            (json!(3), three["sha256"].clone()),
+            (json!(2), two["sha256"].clone())
+        ]
+    );
+    // Replacing another edition leaves the preferred one alone.
+    let four = add("zh4.pdf", sha(&two))?;
+    assert_eq!(editions()?[0].1, three["sha256"]);
+    assert_eq!(editions()?[1].1, four["sha256"]);
+    let gone = trash()?;
+    assert_eq!(gone["total"], 2);
+    lib.call(
+        "restore_edition",
+        json!({"shelf":"main","trash_id":gone["items"][0]["trashID"]}),
+    )?;
+    assert_eq!(editions()?.len(), 3);
+
+    // Refused before anything is imported, or without losing the old edition.
+    let before = (editions()?, trash()?);
+    for bad in [
+        json!({"replace":"0".repeat(64)}),
+        json!({"replace":four["sha256"],"language":"英语"}),
+        json!({"replace":four["sha256"],"id":"900999"}),
+        json!({"replace":four["sha256"],"title":"x"}),
+        json!({"replace":""}),
+    ] {
+        assert!(add("zh5.pdf", bad).is_err());
+    }
+    assert!(add("zh4.pdf", sha(&four)).is_err());
+    assert!(add("en.pdf", sha(&four)).is_err());
+    assert_eq!((editions()?, trash()?), before);
+
+    // The new file is already in, as after an interrupted run: only the swap is left.
+    let five = zh("zh5.pdf")?;
+    assert_eq!(add("zh5.pdf", sha(&four))?["status"], "replaced");
+    let left = editions()?;
+    assert!(left.iter().any(|e| e.1 == five["sha256"]));
+    assert!(!left.iter().any(|e| e.1 == four["sha256"]));
+    Ok(())
+}
+
+#[test]
+fn wrong_targets_and_values_explain_themselves() -> Result<()> {
+    let (_tmp, lib) = library(true)?;
+    let fail = |tool: &str, a: Value| lib.call(tool, a).unwrap_err().to_string();
+    assert!(lib.call("search", json!({"kind":"index"})).is_ok());
+    for (tool, a, part) in [
+        ("search", json!({"shelf":""}), "shelf"),
+        ("search", json!({"shelf":"nope"}), "shelves"),
+        ("search", json!({"kind":"ebook"}), "audiobook"),
+        ("search", json!({"limit":0}), "1–100"),
+        ("shelf_create", json!({"kind":"index","name":"x"}), "movie"),
+        ("favorite", json!({"shelf":"main","value":true}), "id"),
+        ("chapters", json!({"shelf":"main"}), "id、before、rows"),
+        (
+            "edit",
+            json!({"shelf":"main","id":"900001","year":9999}),
+            "2999",
+        ),
+    ] {
+        let e = fail(tool, a);
+        assert!(e.contains(part), "{tool}: {e}");
+    }
+    let year = TOOLS.iter().find(|t| t.name == "edit").unwrap();
+    assert!(year.flag("year", "soon").is_err());
+    let shelf = lib.call("shelf_create", json!({"kind":"music","name":"m"}))?["id"].clone();
+    lib.call("shelf_archive", json!({"shelf":shelf}))?;
+    assert!(fail("search", json!({"shelf":shelf})).contains("恢复"));
+    Ok(())
+}
+
+#[test]
+fn interrupted_replace_loses_nothing_and_can_be_repeated() -> Result<()> {
+    let (tmp, lib) = library(false)?;
+    let first = lib.call(
+        "import",
+        json!({"shelf":"main","path":pdf(tmp.path(), "a.pdf")?,"title":"Notes","language":"中文"}),
+    )?;
+    let books = tmp.path().join("home/Books");
+    let stored = |dir: &std::path::Path| -> Result<Vec<std::path::PathBuf>> {
+        let mut found = vec![];
+        let mut dirs = vec![dir.to_owned()];
+        while let Some(d) = dirs.pop() {
+            for e in fs::read_dir(d)? {
+                let p = e?.path();
+                if p.is_dir() && p.file_name().is_some_and(|n| n != ".library") {
+                    dirs.push(p)
+                } else if p.extension().is_some_and(|x| x == "pdf") {
+                    found.push(p)
+                }
+            }
+        }
+        Ok(found)
+    };
+    let file = stored(&books)?.remove(0);
+    let original = fs::read(&file)?;
+    // The old file changed outside the library, so it cannot go to trash.
+    fs::write(&file, b"changed elsewhere")?;
+    let swap = json!({"shelf":"main","path":pdf(tmp.path(), "b.pdf")?,"replace":first["sha256"]});
+    let e = lib.call("import", swap.clone()).unwrap_err().to_string();
+    assert!(e.contains("重新执行"), "{e}");
+    assert_eq!(fs::read(&file)?, b"changed elsewhere");
+    assert_eq!(stored(&books)?.len(), 2);
+    fs::write(&file, original)?;
+    assert_eq!(lib.call("import", swap)?["status"], "replaced");
+    assert_eq!(lib.call("trash", json!({"shelf":"main"}))?["total"], 1);
+    Ok(())
+}

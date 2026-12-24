@@ -929,6 +929,24 @@ try {
   }
   const tile = p.locator('.ob-tile').filter({ hasText: 'Stone Roads' }).first()
   await tile.click()
+  // Another program changes the library while this window is in the background.
+  const stone = after.works.find((w) => w.title === 'Stone Roads').id
+  const heading = p.locator('article h2')
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await dispatch('metadata', { metadata: 'edit', workID: stone, fields: { title: 'Paper Roads' } })
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await heading.getByText('Paper Roads').waitFor()
+  // The click that brings the window back must not be undone by the refresh it causes.
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await dispatch('metadata', { metadata: 'reset', workID: stone })
+  await btn('收藏').evaluate((button) => {
+    window.dispatchEvent(new Event('focus'))
+    button.click()
+  })
+  await heading.getByText('Stone Roads').waitFor()
+  await btn('已收藏').waitFor()
+  await click('已收藏')
+  await btn('收藏').waitFor()
   await p.getByLabel('管理版本').click()
   await click('移入回收站')
   await p.locator('.inspector .local').waitFor({ state: 'hidden' })
