@@ -103,6 +103,7 @@ export function desktopDriver() {
       const callbacks = new Map()
       const handlers = new Map()
       window.lockPlayback = () => handlers.get('playback-lock')({ payload: null })
+      window.nativeEvent = (name, payload) => handlers.get(name)({ payload })
       window.mediaCommand = (action, value = 0, ticket = window.nowPlaying.ticket) =>
         handlers.get('media-command')({ payload: { action, value, ticket } })
       window.__TAURI_INTERNALS__ = {

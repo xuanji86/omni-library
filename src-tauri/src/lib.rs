@@ -18,6 +18,7 @@ mod playback;
 mod plugin;
 mod remote;
 mod routes;
+mod stream;
 #[cfg(desktop)]
 mod updates;
 #[cfg(target_os = "macos")]
@@ -32,7 +33,6 @@ use std::{
     fs,
     io::{BufRead, Write},
 };
-#[cfg(desktop)]
 use tauri::Emitter;
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -60,6 +60,7 @@ async fn server(
         }
         if matches!(kind.as_str(), "disconnect" | "connect" | "select") {
             app.state::<audio::Engine>().stop();
+            app.state::<stream::Plays>().stop();
             #[cfg(target_os = "macos")]
             let _ = app.run_on_main_thread(|| {
                 cinema::close();
@@ -363,7 +364,13 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 let result = if request.uri().path().starts_with("/remote-") {
-                    app.state::<remote::Remote>().audio(request)
+                    app.state::<remote::Remote>().stream(
+                        request,
+                        &app.state::<stream::Plays>(),
+                        &|link| {
+                            let _ = app.emit("audio-link", link);
+                        },
+                    )
                 } else {
                     (|| -> Result<_> {
                         let (ticket, asset) = request
@@ -412,6 +419,7 @@ pub fn run() {
             let _ = (window, event);
         })
         .manage(remote::Remote::default())
+        .manage(stream::Plays::default())
         .manage(audio::Engine::default())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())

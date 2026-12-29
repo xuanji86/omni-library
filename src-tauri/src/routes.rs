@@ -34,7 +34,7 @@ impl Routes {
         origin: &str,
         build: impl Fn(&str) -> Result<RequestBuilder, String>,
     ) -> Result<Response, String> {
-        self.exchange(origin, build, false, |r| Ok(Some(r)))
+        self.exchange(origin, build, false, false, |r| Ok(Some(r)))
     }
 
     // Only read-only calls can opt into retries after dispatch. None means
@@ -45,7 +45,19 @@ impl Routes {
         build: impl Fn(&str) -> Result<RequestBuilder, String>,
         consume: impl FnMut(Response) -> Result<Option<T>, String>,
     ) -> Result<T, String> {
-        self.exchange(origin, build, true, consume)
+        self.exchange(origin, build, true, false, consume)
+    }
+
+    /// `read` for one block of a playing stream. It starts on the route that
+    /// last worked, however long ago. Away from home, trying the LAN again
+    /// every 20 seconds is an audible gap.
+    pub fn stream<T>(
+        &self,
+        origin: &str,
+        build: impl Fn(&str) -> Result<RequestBuilder, String>,
+        consume: impl FnMut(Response) -> Result<Option<T>, String>,
+    ) -> Result<T, String> {
+        self.exchange(origin, build, true, true, consume)
     }
 
     fn exchange<T>(
@@ -53,6 +65,7 @@ impl Routes {
         origin: &str,
         build: impl Fn(&str) -> Result<RequestBuilder, String>,
         retry: bool,
+        sticky: bool,
         mut consume: impl FnMut(Response) -> Result<Option<T>, String>,
     ) -> Result<T, String> {
         let interrupted = "传输中断，请检查连接后重试";
@@ -66,7 +79,7 @@ impl Routes {
             .last
             .lock()
             .unwrap()
-            .filter(|(_, when)| when.elapsed() < Duration::from_secs(20))
+            .filter(|(_, when)| sticky || when.elapsed() < Duration::from_secs(20))
             .map(|(i, _)| i)
             .unwrap_or(0);
         for i in std::iter::once(last).chain((0..self.alternatives.len()).filter(|i| *i != last)) {
@@ -535,6 +548,38 @@ mod tests {
             saved.token = "replacement".into();
             assert!(saved.merge(&old, &chosen, true).is_err());
         }
+    }
+    #[test]
+    fn a_stream_stays_on_the_route_that_works() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let c = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let tried = std::cell::RefCell::new(vec![]);
+        let build = |host: &str| {
+            tried.borrow_mut().push(host.to_owned());
+            Ok(c.get(host))
+        };
+        let lan = "http://127.0.0.1:0".to_owned();
+        let away = Routes::new(vec![lan.clone(), url.clone()]);
+        let long_ago = Instant::now() - Duration::from_secs(60);
+        *away.last.lock().unwrap() = Some((1, long_ago));
+        assert!(away.stream("", build, |_| Ok(Some(()))).is_ok());
+        assert_eq!(tried.take(), std::slice::from_ref(&url));
+        // Everything else still looks for the LAN again.
+        assert!(away.read("", build, |_| Ok(Some(()))).is_ok());
+        assert_eq!(tried.take(), [lan, url]);
     }
     #[test]
     fn lan_first_then_failover_no_replay_on_denial_or_lost_reply() {

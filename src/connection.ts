@@ -217,7 +217,8 @@ export async function mediaFile(location: string, id: string, filename: string, 
 export function mediaURL(location: string, file: { id: string; bytes: number }, secret: boolean) {
   if (!remote) return 'omnimedia://localhost/' + encodeURIComponent(location) + '/' + file.id
   // Scope overlapping WebKit probes to one play, including replays of the same chapter.
-  const play = secret ? '' : '?play=' + crypto.getRandomValues(new Uint32Array(4)).join('.')
+  // Hidden libraries name the play too, but its blocks are never kept in memory.
+  const play = (secret ? '?watch=' : '?play=') + crypto.getRandomValues(new Uint32Array(4)).join('.')
   return 'omnimedia://localhost/remote-' + file.id + '-' + file.bytes + play
 }
 

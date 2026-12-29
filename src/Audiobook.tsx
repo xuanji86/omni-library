@@ -2,8 +2,9 @@ import { useTransport } from './Playback'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useNativeAudio } from './NativeAudio'
 import { CirclePlay, SkipBack, SkipForward, Volume2 } from 'lucide-react'
-import { useApi, usePlace, size } from './api'
-import { desktop, ios, mediaURL, stream } from './connection'
+import { useApi, size } from './api'
+import { desktop, ios, stream } from './connection'
+import { usePhoneAudio } from './PhoneAudio'
 import type { Asset, Item } from './Hub'
 
 // Persist in event order even across a quick close and reopen of the inspector.
@@ -21,7 +22,6 @@ type Props = {
 
 export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const api = useApi()
-  const location = usePlace()
   const transport = useTransport()
   const latest = useRef({ select, change, notify })
   latest.current = { select, change, notify }
@@ -30,6 +30,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const running = useRef<Asset | undefined>(undefined)
   const generation = useRef(0)
   const lastPosition = useRef(-1)
+  const lost = useRef(false)
   const [active, activate] = useState(false)
   const [error, fail] = useState('')
   if (playing) file = book.assets.find((a) => a.id === playing.id) ?? playing
@@ -45,6 +46,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     next: index + 1 < chapters.length ? () => start(chapters[index + 1]) : undefined,
   }
   const native = useNativeAudio(t, false, navigation)
+  const steady = usePhoneAudio(t, player)
   useLayoutEffect(() => {
     if (!ios || !active) return
     const audio = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
@@ -59,6 +61,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     if (active && player.current)
       transport.chapter(player.current, currentTitle, navigation.previous, navigation.next)
   }, [active, file.id, currentTitle, index, chapters.length, book.title, book.creator, transport.secret])
+  lost.current = !!steady.trouble
   const versions = book.assets.filter((a) => a.chapter === file.chapter)
   const list = useRef<HTMLDivElement>(null)
   const [filter, search] = useState('')
@@ -85,7 +88,10 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
       .save(async () => {
         await api('media', { action: 'progress', shelf: book.library, id: a.id, position, next, finished })
       })
-      .catch((e) => notify(String(e)))
+      .catch((e) => {
+        // The player already says that the connection is down, and saves again after.
+        if (!lost.current) notify(String(e))
+      })
   }
   function snapshot() {
     const el = player.current
@@ -159,8 +165,10 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
         if (ticket === generation.current && !el.error) fail(t('请点击播放控件继续收听。'))
       })
     }
-    if (ios) load(mediaURL(location, a, transport.secret))
-    else if (desktop) {
+    if (ios) {
+      steady.start(a, offset, transport.secret, (value) => save(a, value), ended, failed)
+      lastPosition.current = -1
+    } else if (desktop) {
       native.start(a, offset, (value) => save(a, value), ended, failed)
       lastPosition.current = -1
     } else {
@@ -207,13 +215,12 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
           >
             <SkipBack />
           </button>
-          {desktop && !ios ? (
-            native.controls
-          ) : (
+          {desktop && !ios ? native.controls : steady.controls}
+          {(!desktop || ios) && (
             <audio
               ref={player}
-              style={{ display: active ? 'block' : 'none' }}
-              controls
+              style={{ display: active && !ios ? 'block' : 'none' }}
+              controls={!ios}
               preload="metadata"
               aria-label={currentTitle}
               onPause={snapshot}
@@ -242,6 +249,7 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
             <SkipForward />
           </button>
         </div>
+        {steady.trouble}
         {error && <p role="alert">{error}</p>}
       </div>
       <div className="between ab-head">
