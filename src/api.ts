@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { remote, remoteCall, remoteFile } from './connection'
 export { open, save, confirm } from './connection'
@@ -225,4 +225,33 @@ export function fields(w: Work, d: Detail, code: string): Fields {
     ...(primary ? w.edits : w.languageEdits[code] || {}),
     md5: hash,
   }
+}
+
+// The CLI, MCP and other clients write to the same library while this window
+// is in the background. An open dialog may hold a draft, so it is left alone.
+// lazy: a change made while this window stays in front still needs a manual
+// refresh, add a change signal to the core if that becomes common.
+export function useReturn(reload: () => unknown) {
+  const latest = useRef(reload)
+  latest.current = reload
+  useEffect(() => {
+    let away = false
+    const leave = () => {
+      away = true
+    }
+    const back = () => {
+      if (!away || document.hidden) return
+      away = false
+      if (!document.querySelector('dialog[open]')) latest.current()
+    }
+    const change = () => (document.hidden ? leave() : back())
+    window.addEventListener('blur', leave)
+    window.addEventListener('focus', back)
+    document.addEventListener('visibilitychange', change)
+    return () => {
+      window.removeEventListener('blur', leave)
+      window.removeEventListener('focus', back)
+      document.removeEventListener('visibilitychange', change)
+    }
+  }, [])
 }

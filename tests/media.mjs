@@ -636,6 +636,14 @@ try {
   p.once('dialog', (d) => d.accept())
   await click('关闭')
   await p.locator('dialog').waitFor({ state: 'hidden' })
+  // Coming back to the window shows that edit without pressing refresh.
+  const renamed = p.locator('.ab-chapters button').filter({ hasText: '他处修订' })
+  assert.equal(await renamed.count(), 0)
+  await p.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await renamed.waitFor()
   await btn('听见群岛').click({ button: 'right' })
   await p.screenshot({ path: path.join(out, 'management.png') })
   p.once('dialog', (d) => d.dismiss())

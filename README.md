@@ -166,6 +166,7 @@ omni --read-only search --favorite true
 
 ```sh
 omni import --shelf main --path ./book.epub --title "海岛" --language 中文
+omni import --shelf main --path ./book-v2.epub --replace "$SHA"
 omni shelf-create --kind audiobook --name "听书"
 omni import --shelf "$SHELF" --path ./01.mp3 --collection "海岛" --title "第一章 灯塔" --number 1
 omni edit --shelf "$SHELF" --id "$WORK" --creator "林笙"
@@ -176,7 +177,7 @@ omni search --shelf "$SHELF" --archived true
 omni restore --shelf "$SHELF" --id "$WORK"
 ```
 
-将示例变量替换成上一步的实际 ID。`detail` 的 `assets.items` 给出文件 ID 和章节 ID。电子书导入需要语言，另加书名新建作品，或用 `--id` 导入已有作品。导入已有作品时不接受书名、作者等信息，请导入后用 `edit` 修改。本机音视频默认引用原文件，加 `--copy true` 托管副本。服务端导入会上传文件。用桌面端查看外部改动时，请刷新媒体库。
+将示例变量替换成上一步的实际 ID。`detail` 的 `assets.items` 给出文件 ID 和章节 ID。电子书导入需要语言，另加书名新建作品，或用 `--id` 导入已有作品。导入已有作品时不接受书名、作者等信息，请导入后用 `edit` 修改。`--replace` 填 `detail` 中旧版的 `sha256`，作品和语言沿用旧版，导入成功后旧版移入回收站。中途失败时两个版本都会保留，重新执行同一命令即可完成。本机音视频默认引用原文件，加 `--copy true` 托管副本。服务端导入会上传文件。桌面端和网页端在窗口重新获得焦点时会显示外部改动，有对话框打开时除外，此时请手动刷新媒体库。
 
 - `edit` 仅修改提供的字段。电子书加 `--language 中文` 修改该语言的译名等信息，不加则修改作品本身。`chapters` 需要编辑前后的完整列表，可用 `omni chapters --json '{"shelf":"…","id":"…","before":[{"id":"…","number":1,"title":"旧名"}],"rows":[{"id":"…","number":1,"title":"序章"}]}'`。每章只列一次，`before` 与当前内容不符时拒绝保存。
 - `archive` 与 `restore` 处理媒体作品。删除、合并需在 `--confirm` 中重复命令帮助指定的目标 ID。删除媒体记录保留原文件。电子书按版本使用 `trash-edition`、`trash`、`restore-edition`。主库、电子书和订阅索引不提供整库删除。
@@ -191,7 +192,7 @@ OMNI_TOKEN_FILE="$HOME/.config/omni/token" omni --server https://library.example
 
 在 Mac 首页的「本机设置 → MCP」或电子书「媒体库设置 → 配置 → MCP」中，可以开关当前用户的 MCP 访问。默认开启，以保留已有连接。关闭后，当前及新启动的 `omni mcp` 都无法发起新的工具调用，范围包括本机库、`--home` 和自部署服务器。已开始的操作会继续完成。终端 CLI 和 Codex 注册不变。旧版 `omni` 需更新并重新连接一次才能识别开关。
 
-**MCP** 通过标准输入输出运行。可在终端用以下命令接入 Codex，其他客户端填写同一可执行文件的绝对路径和参数 `["mcp"]`。服务端连接改用 `["--server", "https://library.example.org", "mcp"]`，在客户端环境中配置令牌文件。客户端选用 `["--read-only", "mcp"]` 时只提供查询。
+**MCP** 通过标准输入输出运行。可在终端用以下命令接入 Codex，其他客户端填写同一可执行文件的绝对路径和参数 `["mcp"]`。服务端连接改用 `["--server", "https://library.example.org", "mcp"]`，在客户端环境中配置令牌文件。客户端选用 `["--read-only", "mcp"]` 时只提供查询。导入文件、替换版本和手动建档仅限命令行。
 
 ```sh
 codex mcp add omni-library -- "$(command -v omni)" mcp

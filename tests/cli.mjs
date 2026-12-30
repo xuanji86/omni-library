@@ -4,7 +4,15 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  mkdirSync,
+  copyFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -195,12 +203,79 @@ try {
       assert(tools.every((t) => t.annotations.readOnlyHint))
       assert.equal((await invoke('shelf_create', { name: 'unsafe', kind: 'movie' })).error.code, -32602)
     })
+    // The reason for a refusal must reach the user in both modes.
+    assert.throws(() => call('favorite', { ...book, id: '999999999', value: true }), /作品已不存在/)
+    if (base !== local) {
+      const wrong = { env: { ...env, OMNI_TOKEN: '0'.repeat(64) }, stdio: ['ignore', 'pipe', 'pipe'] }
+      assert.throws(() => execFileSync(exe, [...base, 'shelves'], wrong), /访问令牌无效/)
+    }
+    writeFileSync(
+      path.join(inbox, 'newer.pdf'),
+      readFileSync('tests/fixtures/note.pdf', 'latin1') + '\n% newer\n',
+      'latin1',
+    )
+    const newer = call('import', { shelf: 'main', path: path.join(inbox, 'newer.pdf'), replace: sha })
+    assert.equal(newer.status, 'replaced')
+    assert.equal(newer.version, 2)
+    const kept = call('detail', book).editions.items
+    assert.deepEqual(
+      kept.map((e) => e.sha256),
+      [newer.sha256],
+    )
+    assert.equal(call('trash', { shelf: 'main' }).items[0].sha256, sha)
+    await mcp(options, async (tools, invoke) => {
+      const result = async (name, args) => (await invoke(name, args)).result.structuredContent
+      const made = await result('shelf_create', { name: '回执', kind: 'music' })
+      assert.equal(made.ok, true)
+      assert.deepEqual(await result('shelf_archive', { shelf: made.id }), { ok: true, shelf: made.id })
+      const marked = await result('reading', { ...book, state: 'read' })
+      assert.equal(marked.id, book.id)
+      assert.equal(marked.state, 'read')
+      const refused = (await invoke('search', { kind: 'ebook' })).result
+      assert(refused.isError && refused.content[0].text.includes('audiobook'))
+      await result('shelf_restore', { shelf: made.id })
+      await result('shelf_delete', { shelf: made.id, confirm: made.id })
+    })
     console.log(
       'PASS',
       base === local ? 'local' : 'server',
       'CLI, MCP, upload, progress, edit, recovery, deletion guards and privacy',
     )
   }
+  // JSON-RPC batches exist only in protocol 2025-03-26.
+  for (const [version, batched] of [
+    ['2025-03-26', true],
+    ['2025-11-25', false],
+  ]) {
+    const proc = spawn(exe, [...local, 'mcp'], { env, stdio: ['pipe', 'pipe', 'inherit'] })
+    const done = once(proc, 'exit')
+    const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
+    const send = (msg) => proc.stdin.write(JSON.stringify(msg) + '\n')
+    const read = async () => JSON.parse((await lines.next()).value)
+    const ping = (id) => ({ jsonrpc: '2.0', id, method: 'ping' })
+    const ready = { jsonrpc: '2.0', method: 'notifications/initialized' }
+    const params = { protocolVersion: version, capabilities: {}, clientInfo: { name: 'test', version: '1' } }
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params })
+    const hello = (await read()).result
+    assert.equal(hello.protocolVersion, version)
+    assert(hello.instructions.includes('omni help import'))
+    send(ready)
+    // Notifications get no reply, so an all-notification batch stays silent.
+    if (batched) send([ready])
+    send([ping(2), ready, ping(3)])
+    const reply = await read()
+    if (batched)
+      assert.deepEqual(
+        reply.map((r) => r.id),
+        [2, 3],
+      )
+    else assert.equal(reply.error.code, -32600)
+    send([])
+    assert.equal((await read()).error.code, -32600)
+    proc.stdin.end()
+    assert.equal((await done)[0], 0)
+  }
+  console.log('PASS edition replacement, refusal reasons, MCP receipts and protocol batches')
   await Promise.all(
     Array.from({ length: 5 }, (_, n) =>
       promisify(execFile)(exe, [

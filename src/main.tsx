@@ -50,7 +50,7 @@ import { CloudPicker, pair } from './Pairing'
 import { CatalogInbox, PairPrompt } from './Share'
 import { macPlayer } from './Cinema'
 import { Start, Categories, locations, type Visit } from './Places'
-import { PlaceContext, useApi } from './api'
+import { PlaceContext, useApi, useReturn } from './api'
 import { Hub, type HubView, type Kind, type Data, type BookRoute } from './Hub'
 import './apple.css'
 
@@ -83,10 +83,10 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
   const [generation, reload] = useState(0)
   const seq = useRef(0),
     previous = useRef<number[]>([])
-  const refresh = useCallback(async (focus?: number) => {
+  const refresh = useCallback(async (focus?: number, wanted: () => boolean = () => true) => {
     const id = ++seq.current
     const snapshot = await api<Snapshot>('bootstrap')
-    if (seq.current !== id) return
+    if (seq.current !== id || !wanted()) return
     if (catalogVersion.current && catalogVersion.current !== snapshot.active) {
       previous.current = []
       choose(null)
@@ -176,6 +176,16 @@ function App({ route, visit, browse }: { visit: Visit; route: BookRoute; browse:
   }, [])
   const markQueue = useRef(Promise.resolve())
   const saveQueue = useRef(Promise.resolve())
+  useReturn(() => {
+    if (!data) return
+    // The click that brings the window back may already change something. Marks
+    // wait for this snapshot, and a newer view setting wins over it. Nobody
+    // asked for this refresh, so a failure keeps the current view.
+    const view = saveQueue.current
+    markQueue.current = Promise.all([markQueue.current, view])
+      .then(() => refresh(undefined, () => saveQueue.current === view))
+      .catch(() => {})
+  })
   function saveView(patch: { layout: string } | { seriesOrder: string[] }) {
     set((d) => d && { ...d, settings: { ...d.settings, ...patch } })
     // Rapid keyboard moves must reach disk in the same order as the UI.
@@ -527,6 +537,12 @@ function Workspace({ visit, exit, initialURL }: { visit: Visit; exit: () => void
       live = false
     }
   }, [revision, unlocked, page, book])
+  useReturn(() => {
+    if (!data || book || page === 'items') return
+    void api<Data>('libraries', { action: remote ? 'browse' : 'overview' })
+      .then(set)
+      .catch(() => {})
+  })
   useEffect(() => {
     if (!desktop || book) return
     const events = onOpenUrl((urls) => openLink(urls[0], data))

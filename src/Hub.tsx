@@ -41,7 +41,7 @@ import {
   Tv,
   X,
 } from 'lucide-react'
-import { useApi, usePlace, confirm, open, save, size, type Snapshot } from './api'
+import { useApi, usePlace, useReturn, confirm, open, save, size, type Snapshot } from './api'
 import {
   apple,
   desktop,
@@ -784,6 +784,9 @@ export function Hub({
       lock(false)
     }
   }
+  useReturn(() => {
+    if (!active.current && !prompt) void reload().catch(() => {})
+  })
   function start(kind: Dialog) {
     warn('')
     report('')
