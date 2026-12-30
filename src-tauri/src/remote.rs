@@ -234,8 +234,8 @@ impl Remote {
         let end = end.min(start + block - 1);
         let head = req.method() == Method::HEAD;
         let range = format!("bytes {start}-{end}/{size}");
-        // The play ID is never sent to the server. Only play= may keep a block
-        // in memory. Hidden libraries use watch= and always fetch.
+        // The play ID is never sent to the server. Only play= and clip= may keep
+        // a block in memory. Hidden libraries use watch= or no ID and always fetch.
         let startup = !head && keeps(req.uri());
         let cached = if startup {
             let mut slot = client.prefix.lock().map_err(|_| ERROR)?;
@@ -467,6 +467,7 @@ impl Remote {
 
 type Fetcher<'a> = dyn Fn(&Connection, &str, u64, Span) -> Result<Block, String> + 'a;
 
+/// An audiobook, whose player listens to reports about the link.
 fn play_id(uri: &tauri::http::Uri) -> Option<&str> {
     let query = uri.query()?;
     query
@@ -476,7 +477,11 @@ fn play_id(uri: &tauri::http::Uri) -> Option<&str> {
 }
 
 fn keeps(uri: &tauri::http::Uri) -> bool {
-    play_id(uri).is_some() && uri.query().is_some_and(|q| q.starts_with("play="))
+    uri.query().is_some_and(|q| {
+        q.strip_prefix("play=")
+            .or_else(|| q.strip_prefix("clip="))
+            .is_some_and(|v| (1..=43).contains(&v.len()))
+    })
 }
 
 #[cfg(test)]
@@ -509,6 +514,23 @@ mod tests {
             token: "testing".into(),
             routes: Default::default(),
         })
+    }
+    #[test]
+    fn only_audiobooks_are_read_ahead_and_only_open_libraries_are_kept() {
+        for (query, book, kept) in [
+            ("?play=1", true, true),
+            ("?watch=1", true, false),
+            ("?clip=1", false, true),
+            ("?clip=", false, false),
+            ("", false, false),
+        ] {
+            let uri = format!("/remote-a-1{query}").parse().unwrap();
+            assert_eq!(
+                (play_id(&uri).is_some(), keeps(&uri)),
+                (book, kept),
+                "{query}"
+            );
+        }
     }
     #[test]
     fn only_a_real_answer_ends_the_retries() -> omni_core::Result<()> {

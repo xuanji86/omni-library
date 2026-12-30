@@ -18,7 +18,7 @@ function random(seed) {
 // and a block that failed is never requested again.
 // The native fetcher retries a block for 300s and reports after 1.5s and 5s.
 function world(rand) {
-  const w = { time: 0, slept: 0, up: true, queue: [], listeners: {}, unheard: [], actions: 0 }
+  const w = { time: 0, slept: 0, up: true, queue: [], listeners: {}, unheard: [], actions: 0, blind: 0 }
   const later = (delay, run) => w.queue.push({ at: w.time + delay, run, order: w.queue.length })
   let source = 0
   const element = {
@@ -32,8 +32,9 @@ function world(rand) {
     },
     set currentTime(v) {
       this.position = Math.min(v, LENGTH)
+      this.ended = false
       emit('seeking')
-      this.seeking = true
+      this.seeking = this.sought = true
       need()
     },
     set src(url) {
@@ -43,14 +44,18 @@ function world(rand) {
       this.duration = NaN
       this.position = 0
       this.seeking = true
+      this.sought = false
       this.blocks = new Map()
       w.play = url
       request('head')
     },
     play() {
       w.played = w.actions
+      // WebKit can freeze for good when it is told to play before a seek has its data.
+      if (this.seeking && this.sought && !w.outside) w.blind++
       if (this.paused) {
         this.paused = false
+        if (this.position >= LENGTH) this.currentTime = 0
         if (this.duration > 0) emit('playing')
       }
       return Promise.resolve()
@@ -112,6 +117,15 @@ function world(rand) {
         report(b, key, ['late', 'waiting'][b.told++])
       }
     }
+    if (element.seeking && element.duration > 0) {
+      need()
+      if (
+        element.blocks.get(Math.floor(Math.min(element.position, LENGTH - 0.1) / BLOCK))?.state === 'here'
+      ) {
+        element.seeking = false
+        emit('seeked')
+      }
+    }
     if (!element.paused && element.duration > 0 && !element.ended) {
       const from = element.position
       need()
@@ -140,7 +154,7 @@ function world(rand) {
 
 function session(rand, offset = 0) {
   const w = world(rand)
-  const s = { w, view: undefined, saved: [], ended: 0, failed: 0 }
+  const s = { w, view: undefined, saved: [], ended: 0, failed: 0, waiting: false, held: false }
   let n = 0
   s.player = steadyAudio(w.element, {
     offset,
@@ -149,6 +163,8 @@ function session(rand, offset = 0) {
     save: (p) => s.saved.push(p),
     end: () => s.ended++,
     fail: () => s.failed++,
+    wait: (on) => (s.waiting = on),
+    held: () => s.held,
     now: () => (w.time + w.slept) * 1000,
   })
   w.link = s.player.link
@@ -229,6 +245,97 @@ test('a refused or broken file is an error, not a lost connection', () => {
   }
 })
 
+test('a refused chapter does not run on in silence', () => {
+  const s = session(random(5))
+  s.run(3)
+  s.player.link({ play: s.w.play, state: 'refused', since: 0 })
+  assert(s.w.element.paused)
+})
+
+test('the end of the slider leads on to the next chapter, also from a pause', () => {
+  const page = [(s) => s.player.seek(LENGTH), (s) => s.player.toggle()]
+  const lock = [
+    (s) => (s.w.element.currentTime = LENGTH),
+    (s) => s.w.listeners.playcommand({ preventDefault() {} }),
+  ]
+  const interruption = (s) => void s.w.element.play()
+  for (const [move, press] of [page, lock, [lock[0], page[1]], [page[0], lock[1]], [lock[0], interruption]]) {
+    const s = session(random(6))
+    s.run(5)
+    s.player.toggle()
+    s.run(1)
+    move(s)
+    s.run(1)
+    assert.equal(s.view.phase, 'paused')
+    assert(s.view.position > LENGTH - 1)
+    press(s)
+    s.run(4)
+    assert.equal(s.ended, 1)
+    assert(s.saved.at(-1) > LENGTH - 1, 'the place must not jump back to the start')
+  }
+})
+
+test('a chapter that runs out under the finger waits for it', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const near = () => {
+    const s = session(random(7), LENGTH - 10)
+    s.run(4)
+    s.held = true
+    s.run(12)
+    context.mock.timers.tick(1000)
+    assert.deepEqual([s.ended, s.w.element.ended], [0, true])
+    return s
+  }
+  const back = near()
+  back.held = false
+  back.player.seek(300)
+  back.run(5)
+  context.mock.timers.tick(1000)
+  assert.deepEqual([back.ended, back.view.phase], [0, 'playing'])
+  assert(back.view.position > 300 && back.view.position < 310)
+  const dropped = near()
+  dropped.held = false
+  context.mock.timers.tick(100)
+  assert.equal(dropped.ended, 1)
+})
+
+test('the page is kept awake exactly while the network is awaited', () => {
+  const s = session(random(8))
+  s.run(10)
+  assert(!s.waiting)
+  s.w.up = false
+  s.run(12)
+  assert.deepEqual([s.view.phase, s.waiting], ['lost', true])
+  s.w.up = true
+  for (let i = 0; i < 60 && s.view.phase !== 'playing'; i++) {
+    assert(s.waiting, 'until there is sound again')
+    s.run(0.1)
+  }
+  assert.deepEqual([s.view.phase, s.waiting], ['playing', false])
+  // Pausing ends it, from the page and from the lock screen.
+  const press = { preventDefault() {} }
+  for (const pause of [() => s.player.toggle(), () => s.w.listeners.pausecommand(press)]) {
+    s.w.up = false
+    s.run(12)
+    assert(s.waiting)
+    pause()
+    assert.deepEqual([s.view.phase, s.waiting], ['paused', false])
+    s.w.up = true
+    s.run(3)
+    s.player.toggle()
+    s.run(3)
+    assert.equal(s.view.phase, 'playing')
+  }
+  s.w.up = false
+  s.run(330)
+  assert.deepEqual([s.view.dead, s.waiting], [true, false])
+  s.player.retry()
+  s.run(3)
+  assert(s.waiting)
+  s.player.close()
+  assert(!s.waiting)
+})
+
 test('any order of outages, taps, seeks, car controls and late events', () => {
   for (let seed = 1; seed <= 3000; seed++) {
     const rand = random(seed)
@@ -253,6 +360,10 @@ test('any order of outages, taps, seeks, car controls and late events', () => {
       },
       // The lock screen acts on the element, not on our buttons.
       outsidePause() {
+        if (rand() < 0.5) {
+          want = false
+          return w.listeners.pausecommand({ preventDefault() {} })
+        }
         if (w.element.paused) return
         want = false
         w.element.pause()
@@ -265,7 +376,10 @@ test('any order of outages, taps, seeks, car controls and late events', () => {
       outsidePlay() {
         if (!w.element.paused || !(w.element.duration > 0) || s.view.phase !== 'paused') return
         want = true
+        if (rand() < 0.5) return w.listeners.playcommand({ preventDefault() {} })
+        w.outside = true
         void w.element.play()
+        w.outside = false
       },
     }
     for (let i = 0; i < 14; i++) {
@@ -275,6 +389,8 @@ test('any order of outages, taps, seeks, car controls and late events', () => {
       s.run(rand() < 0.3 ? 0.1 : rand() * 25)
       if (name.startsWith('outside')) s.run(0.3) // its event is still on the way
       if (!want) assert.equal(s.view.phase, 'paused', name + ' ' + context())
+      if (s.view.phase === 'lost') assert.equal(s.waiting, !s.view.dead, context())
+      if (['playing', 'paused'].includes(s.view.phase)) assert(!s.waiting, context())
       assert(s.view.position >= 0 && s.view.position <= LENGTH, context())
       if (s.view.phase === 'lost' || s.view.phase === 'paused') {
         // Just after the link returns, the report is still on the way.
@@ -291,6 +407,7 @@ test('any order of outages, taps, seeks, car controls and late events', () => {
     s.run(20)
     assert.equal(s.view.phase, want ? 'playing' : 'paused', 'final ' + context())
     assert.equal(s.failed, 0, context())
+    assert.equal(w.blind, 0, context())
     assert.deepEqual(s.skipped(), [], 'skipped audio: ' + context())
   }
 })

@@ -5,9 +5,11 @@ import { CirclePlay, SkipBack, SkipForward, Volume2 } from 'lucide-react'
 import { useApi, size } from './api'
 import { desktop, ios, stream } from './connection'
 import { usePhoneAudio } from './PhoneAudio'
+import { progressLog } from './progress'
 import type { Asset, Item } from './Hub'
 
 // Persist in event order even across a quick close and reopen of the inspector.
+const record = progressLog()
 
 let grants = Promise.resolve()
 const clock = (seconds: number) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
@@ -30,7 +32,6 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
   const running = useRef<Asset | undefined>(undefined)
   const generation = useRef(0)
   const lastPosition = useRef(-1)
-  const lost = useRef(false)
   const [active, activate] = useState(false)
   const [error, fail] = useState('')
   if (playing) file = book.assets.find((a) => a.id === playing.id) ?? playing
@@ -61,7 +62,6 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     if (active && player.current)
       transport.chapter(player.current, currentTitle, navigation.previous, navigation.next)
   }, [active, file.id, currentTitle, index, chapters.length, book.title, book.creator, transport.secret])
-  lost.current = !!steady.trouble
   const versions = book.assets.filter((a) => a.chapter === file.chapter)
   const list = useRef<HTMLDivElement>(null)
   const [filter, search] = useState('')
@@ -84,14 +84,14 @@ export function Audiobook({ book, file, t, select, change, notify }: Props) {
     if (lastPosition.current === position && !next && !finished) return
     lastPosition.current = position
     latest.current.change(a.id, position, next, finished)
-    void transport
-      .save(async () => {
-        await api('media', { action: 'progress', shelf: book.library, id: a.id, position, next, finished })
-      })
-      .catch((e) => {
-        // The player already says that the connection is down, and saves again after.
-        if (!lost.current) notify(String(e))
-      })
+    const tried = record({
+      key: a.id,
+      plain: !next && !finished,
+      send: () =>
+        api('media', { action: 'progress', shelf: book.library, id: a.id, position, next, finished }),
+      refused: (e) => notify(String(e)),
+    })
+    void transport.save(() => tried)
   }
   function snapshot() {
     const el = player.current

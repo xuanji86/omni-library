@@ -401,9 +401,11 @@ try {
     // The iPhone audiobook player on a remote library. WebKit is not available
     // here, so the native reports about the link are sent by hand.
     const shelf = await rpc('libraries', { action: 'create', kind: 'audiobook', name: '路上' })
-    for (const [i, title] of ['出发', '隧道'].entries()) {
+    const songs = await rpc('libraries', { action: 'create', kind: 'music', name: '随身听' })
+    for (const [i, title] of ['出发', '隧道', '晚风'].entries()) {
       const form = new FormData()
-      const args = { shelf: shelf.id, title, collection: '远行', number: i + 1 }
+      const args =
+        i < 2 ? { shelf: shelf.id, title, collection: '远行', number: i + 1 } : { shelf: songs.id, title }
       form.append('request', JSON.stringify({ op: 'media_add', args }))
       form.append('file', new Blob(['fLaC-' + title]), i + '.flac')
       const res = await fetch(origin + '/api/v1/upload', {
@@ -541,6 +543,29 @@ try {
       const saved = (await rpc('libraries', { action: 'browse' })).items.find((x) => x.library === shelf.id)
         .assets[0].position
       assert(saved >= Math.floor(place) && saved <= Math.ceil(left) + 3, 'saved ' + saved)
+      // Its element must not run on in silence.
+      assert.equal(await p.locator('.ab-player audio').evaluate((a) => a.paused), true)
+
+      // The speed holds for the next chapter, and the end of the slider leads there.
+      await p.getByRole('button', { name: /^继续收听/ }).tap()
+      await btn('暂停').waitFor()
+      await moving(saved)
+      await p.getByLabel('倍速').selectOption('1.5')
+      await tap('暂停')
+      const bar = await p.getByLabel('播放进度').boundingBox()
+      await p.touchscreen.tap(bar.x + bar.width - 2, bar.y + bar.height / 2)
+      await tap('播放')
+      await p.locator('.ab-player h3').filter({ hasText: '隧道' }).waitFor()
+      await moving(0.5)
+      assert.equal(await audio.evaluate((a) => a.playbackRate), 1.5)
+      await p.screenshot({ path: '.build/verification/phone-speed.png' })
+
+      // Nothing on the music player hears about the link, so it fetches directly.
+      await p.goto(origin)
+      await tap('音乐')
+      await tap('晚风')
+      await tap('播放')
+      await p.locator('audio[src*="?clip="]').waitFor({ state: 'attached' })
       console.log('PASS iPhone audiobook controls through late, lost, paused, retried and refused audio')
     } finally {
       await road.close()

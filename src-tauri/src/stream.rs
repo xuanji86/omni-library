@@ -5,6 +5,7 @@
 //! when it failed. So sound is read well ahead here, a block is retried until
 //! it arrives, and the player hears about a link that stopped delivering.
 use std::{
+    collections::VecDeque,
     sync::{mpsc, Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -78,9 +79,23 @@ struct State {
     /// Where the next block starts if the player reads on.
     tail: u64,
     serial: u64,
-    /// Counts blocks that came over the network.
-    arrived: u64,
+    /// When a block last came over the network.
+    arrived: Option<Instant>,
+    /// Counts the times that one came after a long silence.
+    revived: u64,
     ahead: Option<Ahead>,
+    /// Plays that another one replaced. A request that one of them left behind
+    /// must not take the place of the chapter on screen.
+    retired: VecDeque<String>,
+}
+impl State {
+    fn deliver(&mut self, again: Duration) {
+        let now = Instant::now();
+        if self.arrived.is_none_or(|last| now - last >= again) {
+            self.revived += 1;
+        }
+        self.arrived = Some(now);
+    }
 }
 /// The play on screen. Another one, or `stop`, ends its reads and retries.
 #[derive(Clone, Default)]
@@ -139,10 +154,18 @@ impl Plays {
         self.switch(&mut self.state(), "");
     }
     fn switch(&self, state: &mut State, play: &str) {
+        let mut old = std::mem::take(state);
+        old.retired.push_back(old.play);
+        if old.retired.len() > 8 {
+            old.retired.pop_front();
+        }
         *state = State {
             play: play.into(),
             // A reader of an earlier play must never find its number again.
-            serial: state.serial,
+            serial: old.serial,
+            arrived: old.arrived,
+            revived: old.revived,
+            retired: old.retired,
             ..State::default()
         };
         self.0 .1.notify_all();
@@ -151,6 +174,9 @@ impl Plays {
     pub fn read(&self, want: Want, fetch: &Fetch, patience: Patience) -> Result<Block, String> {
         let mut state = self.state();
         if state.play != want.play {
+            if !state.play.is_empty() && state.retired.iter().any(|old| old == want.play) {
+                return Err(STOPPED.into());
+            }
             self.switch(&mut state, want.play);
         }
         let mut wait = Wait {
@@ -195,6 +221,10 @@ impl Plays {
                  .1
                 .wait_timeout(state, tick)
                 .map_or_else(|e| e.into_inner().0, |r| r.0);
+        }
+        // The player went elsewhere. Reading on here would only slow it down.
+        if let Some(ahead) = state.ahead.as_mut().filter(|_| end - start >= SOUND) {
+            ahead.goal = ahead.end();
         }
         drop(state);
         let block = self.insist(want.play, want.span, fetch, &mut wait)?;
@@ -294,26 +324,26 @@ impl Plays {
         let begun = Instant::now();
         let (tx, rx) = mpsc::channel();
         let (mut running, mut next, mut last) = (0, begun, begun);
-        let mut arrived = 0;
+        let (mut most, mut revived) = (3, self.state().revived);
         loop {
             {
                 let state = self.state();
                 if state.play != play {
                     break;
                 }
-                // Another block got through, so the link is back. Do not sit out
-                // the timeouts of connections that died with it.
-                if state.arrived != arrived && last.elapsed() > again / 8 {
-                    (running, next) = (0, Instant::now());
+                // Another block got through after a silence, so the link is back.
+                // Do not sit out the timeouts of connections that died with it.
+                if state.revived != revived && last.elapsed() > again / 8 {
+                    (most, next) = (4, Instant::now());
                 }
-                arrived = state.arrived;
+                revived = state.revived;
             }
             if begun.elapsed() >= limit {
                 wait.tell("lost");
                 return Err("连接已断开".into());
             }
             let tick = wait.tick();
-            if running < 3 && Instant::now() >= next {
+            if running < most && Instant::now() >= next {
                 let (tx, fetch) = (tx.clone(), fetch.clone());
                 std::thread::spawn(move || {
                     let _ = tx.send(fetch(span, again * 3));
@@ -324,7 +354,7 @@ impl Plays {
             }
             match rx.recv_timeout(tick) {
                 Ok(Ok(block)) => {
-                    self.state().arrived += 1;
+                    self.state().deliver(again);
                     return Ok(block);
                 }
                 Ok(Err(Failure::Refused(e))) => {
@@ -359,6 +389,11 @@ mod tests {
     struct Server {
         dead: Mutex<bool>,
         refuse: Mutex<bool>,
+        /// This place never arrives, whatever the link does.
+        stuck: Mutex<Option<u64>>,
+        live: AtomicU64,
+        most: AtomicU64,
+        slow: Mutex<Duration>,
         asked: Mutex<Vec<Span>>,
         sent: AtomicU64,
     }
@@ -370,11 +405,17 @@ mod tests {
                 if *me.refuse.lock().unwrap() {
                     return Err(Failure::Refused("gone".into()));
                 }
+                if *me.stuck.lock().unwrap() == Some(span.start) {
+                    me.most.fetch_max(me.live.fetch_add(1, SeqCst) + 1, SeqCst);
+                    std::thread::sleep(limit);
+                    me.live.fetch_sub(1, SeqCst);
+                    return Err(Failure::Link("timeout".into()));
+                }
                 if *me.dead.lock().unwrap() {
                     std::thread::sleep(limit);
                     return Err(Failure::Link("timeout".into()));
                 }
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(2) + *me.slow.lock().unwrap());
                 me.sent.fetch_add(span.end - span.start + 1, SeqCst);
                 Ok((
                     HeaderValue::from_static("audio/mpeg"),
@@ -542,6 +583,61 @@ mod tests {
                 wait.join().unwrap().unwrap();
             }
             assert!(begun.elapsed() < QUICK.again, "{:?}", begun.elapsed());
+        });
+    }
+
+    #[test]
+    fn a_slow_link_gets_no_extra_copies_of_a_block() {
+        let server = Arc::new(Server::default());
+        let p = Player::new(&server);
+        // Blocks keep coming, each longer after the last attempt than a restart waits.
+        *server.slow.lock().unwrap() = QUICK.again / 2;
+        p.read("a", 0, 50_000, true).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for i in 1..8 {
+                    p.read("a", 1_000_000 * i, 10, true).unwrap();
+                }
+            });
+            let far = 7_900_000;
+            *server.stuck.lock().unwrap() = Some(far);
+            assert!(p.read("a", far, 10_000, true).is_err());
+            assert!(server.most.load(SeqCst) <= 4);
+        });
+    }
+
+    #[test]
+    fn sound_elsewhere_ends_reading_at_the_old_place() {
+        let server = Arc::new(Server::default());
+        let p = Player::new(&server);
+        for i in 0..8 {
+            p.read("a", i * 50_000, 50_000, true).unwrap();
+        }
+        *server.slow.lock().unwrap() = Duration::from_millis(20);
+        p.read("a", 400_000, 50_000, true).unwrap();
+        p.read("a", 6_000_000, 50_000, true).unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        let old = || {
+            let asked = server.asked.lock().unwrap();
+            asked.iter().filter(|s| s.start < 6_000_000).count()
+        };
+        let before = old();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(old(), before);
+    }
+
+    #[test]
+    fn a_request_left_over_from_the_last_chapter_changes_nothing() {
+        let server = Arc::new(Server::default());
+        let p = Player::new(&server);
+        p.read("old", 0, 10, true).unwrap();
+        *server.dead.lock().unwrap() = true;
+        std::thread::scope(|s| {
+            let new = s.spawn(|| p.read("new", 0, 10, true));
+            until("asked", || p.plays.state().play == "new");
+            assert_eq!(p.read("old", 10, 10, true), Err(STOPPED.into()));
+            *server.dead.lock().unwrap() = false;
+            new.join().unwrap().unwrap();
         });
     }
 
