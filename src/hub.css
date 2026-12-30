@@ -281,6 +281,14 @@
   height: 40px;
   margin: 0;
 }
+.ab-lost {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 0;
+  color: light-dark(#932813, #ffb19a);
+}
 .ab-player [role='alert'] {
   color: light-dark(#932813, #ffb19a);
 }

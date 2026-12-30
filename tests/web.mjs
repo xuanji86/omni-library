@@ -397,6 +397,180 @@ try {
   await phone.locator('.phone-query').waitFor()
   await phone.close()
   console.log('PASS iPad split-view navigation and compact iPhone controls, sheet, search and reduced motion')
+  {
+    // The iPhone audiobook player on a remote library. WebKit is not available
+    // here, so the native reports about the link are sent by hand.
+    const shelf = await rpc('libraries', { action: 'create', kind: 'audiobook', name: '路上' })
+    const songs = await rpc('libraries', { action: 'create', kind: 'music', name: '随身听' })
+    for (const [i, title] of ['出发', '隧道', '晚风'].entries()) {
+      const form = new FormData()
+      const args =
+        i < 2 ? { shelf: shelf.id, title, collection: '远行', number: i + 1 } : { shelf: songs.id, title }
+      form.append('request', JSON.stringify({ op: 'media_add', args }))
+      form.append('file', new Blob(['fLaC-' + title]), i + '.flac')
+      const res = await fetch(origin + '/api/v1/upload', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body: form,
+      })
+      assert.equal(res.status, 200)
+    }
+    process.env.OMNI_TEST_ORIGIN = origin
+    const road = desktopDriver()
+    delete process.env.OMNI_TEST_ORIGIN
+    try {
+      const p = await browser.newPage({
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+        viewport: { width: 393, height: 852 },
+        hasTouch: true,
+        colorScheme: 'dark',
+        bypassCSP: true,
+      })
+      p.setDefaultTimeout(8000)
+      p.on('pageerror', (e) => errors.push(String(e)))
+      await road.attach(p, errors, () => null)
+      await p.addInitScript(() => {
+        // One minute of silence stands in for the native media scheme.
+        const wav = new DataView(new ArrayBuffer(44 + 8000 * 60))
+        const text = (at, s) => [...s].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)))
+        text(0, 'RIFF')
+        wav.setUint32(4, wav.byteLength - 8, true)
+        text(8, 'WAVEfmt ')
+        wav.setUint32(16, 16, true)
+        wav.setUint16(20, 1, true)
+        wav.setUint16(22, 1, true)
+        wav.setUint32(24, 8000, true)
+        wav.setUint32(28, 8000, true)
+        wav.setUint16(32, 1, true)
+        wav.setUint16(34, 8, true)
+        text(36, 'data')
+        wav.setUint32(40, wav.byteLength - 44, true)
+        for (let i = 44; i < wav.byteLength; i++) wav.setUint8(i, 128)
+        const silence = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }))
+        const { set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')
+        window.plays = []
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+          set(url) {
+            window.plays.push(url)
+            set.call(this, silence)
+          },
+        })
+        window.report = (state, since = 0) =>
+          window.nativeEvent('audio-link', { play: window.plays.at(-1).split('=')[1], state, since })
+      })
+      await p.goto(origin)
+      const btn = (name) => p.getByRole('button', { name, exact: true })
+      const tap = (name) => btn(name).tap()
+      await tap('自部署服务器')
+      await p.getByLabel('服务端地址').fill(origin)
+      await p.getByLabel('访问令牌').fill(token)
+      await tap('连接服务端')
+      await tap('有声书')
+      await tap('远行')
+      await tap('开始收听')
+      const audio = p.locator('.ab-player audio')
+      const state = () =>
+        audio.evaluate((a) => ({ paused: a.paused, time: a.currentTime, controls: a.controls }))
+      const moving = (past) =>
+        p.waitForFunction((t) => {
+          const a = document.querySelector('.ab-player audio')
+          return !a.paused && a.currentTime > t
+        }, past)
+      const trouble = p.locator('.ab-lost')
+      await btn('暂停').waitFor()
+      await moving(3)
+      assert.equal((await state()).controls, false, 'WebKit controls can stay blank')
+      assert.match(await p.evaluate(() => window.plays[0]), /^omnimedia:\/\/localhost\/remote-\w+-\d+\?play=/)
+      for (const name of ['暂停', '上一章', '下一章']) {
+        const box = await btn(name).boundingBox()
+        assert(box.width >= 44 && box.height >= 44, name + ' is smaller than 44pt')
+      }
+
+      // A late block stops the clock where the sound stopped, without a word.
+      await p.evaluate(() => window.report('late', 1500))
+      await p.waitForFunction(() => document.querySelector('.ab-player audio').paused)
+      const place = Number(await p.getByLabel('播放进度').inputValue())
+      assert(place < (await state()).time - 1.2, 'the place must go back to the last sound')
+      assert.equal(await trouble.count(), 0)
+      await btn('暂停').waitFor()
+      await p.evaluate(() => window.report('waiting', 5000))
+      await trouble.getByText('连接中断，正在重连…').waitFor()
+      await btn('暂停').waitFor()
+      await p.screenshot({ path: '.build/verification/phone-lost.png' })
+      await p.evaluate(() => window.report('ok'))
+      await trouble.waitFor({ state: 'detached' })
+      await moving(place + 0.5)
+      assert((await state()).time < place + 4, 'nothing may be skipped')
+      assert.equal(
+        await p.evaluate(() => window.plays.length),
+        1,
+        'a short outage does not load the chapter again',
+      )
+
+      // Pausing during an outage wins over the reconnect.
+      await p.evaluate(() => (window.report('late', 0), window.report('waiting', 0)))
+      await trouble.waitFor()
+      await tap('暂停')
+      await trouble.waitFor({ state: 'detached' })
+      await p.evaluate(() => window.report('ok'))
+      await btn('播放').waitFor()
+      await p.waitForTimeout(300)
+      assert((await state()).paused)
+      await tap('播放')
+      await moving((await state()).time)
+
+      // After the native side gave up, retry starts a new play at the same place.
+      await p.evaluate(
+        () => (window.report('late', 0), window.report('waiting', 0), window.report('lost', 0)),
+      )
+      await trouble.getByText('无法连接服务端，请检查网络。').waitFor()
+      const left = Number(await p.getByLabel('播放进度').inputValue())
+      await tap('重试')
+      await trouble.waitFor({ state: 'detached' })
+      await moving(left)
+      assert.equal(await p.evaluate(() => new Set(window.plays).size), 2)
+      // Reports about the abandoned play change nothing.
+      await p.evaluate(() =>
+        window.nativeEvent('audio-link', { play: window.plays[0].split('=')[1], state: 'lost', since: 0 }),
+      )
+      await p.waitForTimeout(200)
+      assert.equal(await trouble.count(), 0)
+
+      // A file the server refuses is an error, and the start button comes back.
+      await p.evaluate(() => window.report('refused'))
+      await p.getByRole('alert').getByText('章节无法播放，请检查文件位置或音频格式。').waitFor()
+      await p.getByRole('button', { name: /^继续收听/ }).waitFor()
+      const saved = (await rpc('libraries', { action: 'browse' })).items.find((x) => x.library === shelf.id)
+        .assets[0].position
+      assert(saved >= Math.floor(place) && saved <= Math.ceil(left) + 3, 'saved ' + saved)
+      // Its element must not run on in silence.
+      assert.equal(await p.locator('.ab-player audio').evaluate((a) => a.paused), true)
+
+      // The speed holds for the next chapter, and the end of the slider leads there.
+      await p.getByRole('button', { name: /^继续收听/ }).tap()
+      await btn('暂停').waitFor()
+      await moving(saved)
+      await p.getByLabel('倍速').selectOption('1.5')
+      await tap('暂停')
+      const bar = await p.getByLabel('播放进度').boundingBox()
+      await p.touchscreen.tap(bar.x + bar.width - 2, bar.y + bar.height / 2)
+      await tap('播放')
+      await p.locator('.ab-player h3').filter({ hasText: '隧道' }).waitFor()
+      await moving(0.5)
+      assert.equal(await audio.evaluate((a) => a.playbackRate), 1.5)
+      await p.screenshot({ path: '.build/verification/phone-speed.png' })
+
+      // Nothing on the music player hears about the link, so it fetches directly.
+      await p.goto(origin)
+      await tap('音乐')
+      await tap('晚风')
+      await tap('播放')
+      await p.locator('audio[src*="?clip="]').waitFor({ state: 'attached' })
+      console.log('PASS iPhone audiobook controls through late, lost, paused, retried and refused audio')
+    } finally {
+      await road.close()
+    }
+  }
   await press('媒体库连接')
   await press('断开并返回首页')
   await press('本机媒体库')

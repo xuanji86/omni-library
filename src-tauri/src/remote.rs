@@ -1,5 +1,6 @@
 //! The desktop keeps the bearer token in the Rust process only. No remote
 //! page is loaded into the privileged WebView and we never follow redirects.
+use crate::stream::{Block, Failure, Fetch, Link, Plays, Span, Want, PATIENCE};
 pub(super) use omni_core::server_origin as origin;
 use reqwest::blocking::{multipart, Client, Response};
 use serde_json::{json, Value};
@@ -48,57 +49,77 @@ fn checked(resp: Response) -> Result<Response, String> {
 }
 const ERROR: &str = "无法连接服务端，请检查地址、网络和证书";
 impl Connection {
-    fn fetch(
+    fn fetch(&self, id: &str, size: u64, span: Span) -> Result<Block, String> {
+        self.attempt(id, size, span, Duration::from_secs(20), false)
+            .map_err(|e| match e {
+                Failure::Refused(e) | Failure::Link(e) => e,
+            })
+    }
+
+    fn attempt(
         &self,
         id: &str,
         size: u64,
-        start: u64,
-        end: u64,
-        head: bool,
-    ) -> Result<(tauri::http::HeaderValue, Vec<u8>), String> {
+        Span { start, end, head }: Span,
+        limit: Duration,
+        stream: bool,
+    ) -> Result<Block, Failure> {
         use std::io::Read;
         use tauri::http::header;
         let range = format!("bytes {start}-{end}/{size}");
-        self.routes.read(
-            &self.origin,
-            |origin| {
-                Ok(self
-                    .client
-                    .get(format!("{origin}/api/v1/media/{id}"))
-                    .bearer_auth(&self.token)
-                    .header("x-omni-space", &self.space)
-                    .header(header::RANGE, format!("bytes={start}-{end}"))
-                    .timeout(Duration::from_secs(20)))
-            },
-            |res| {
-                if res.status().as_u16() != 206
-                    || res
-                        .headers()
-                        .get(header::CONTENT_RANGE)
-                        .and_then(|s| s.to_str().ok())
-                        != Some(&range)
-                {
-                    return Err(ERROR.into());
-                }
-                let mime = res
+        let refused = std::cell::Cell::new(false);
+        let build = |origin: &str| {
+            Ok(self
+                .client
+                .get(format!("{origin}/api/v1/media/{id}"))
+                .bearer_auth(&self.token)
+                .header("x-omni-space", &self.space)
+                .header(header::RANGE, format!("bytes={start}-{end}"))
+                .timeout(limit))
+        };
+        let consume = |res: Response| {
+            // A gateway in front of a sleeping server answers 5xx.
+            refused.set(!res.status().is_server_error());
+            if res.status().as_u16() != 206
+                || res
                     .headers()
-                    .get(header::CONTENT_TYPE)
-                    .ok_or(ERROR)?
-                    .clone();
-                let kind = mime.to_str().map_err(|_| ERROR)?;
-                if !kind.starts_with("audio/") && !kind.starts_with("video/") {
-                    return Err(ERROR.into());
-                }
-                let mut body = vec![];
-                if !head
-                    && (res.take(end - start + 2).read_to_end(&mut body).is_err()
-                        || body.len() as u64 != end - start + 1)
-                {
-                    return Ok(None);
-                }
-                Ok(Some((mime, body)))
-            },
-        )
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|s| s.to_str().ok())
+                    != Some(&range)
+            {
+                return Err(ERROR.into());
+            }
+            let mime = res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .ok_or(ERROR)?
+                .clone();
+            let kind = mime.to_str().map_err(|_| ERROR)?;
+            if !kind.starts_with("audio/") && !kind.starts_with("video/") {
+                return Err(ERROR.into());
+            }
+            let mut body = vec![];
+            if !head
+                && (res.take(end - start + 2).read_to_end(&mut body).is_err()
+                    || body.len() as u64 != end - start + 1)
+            {
+                refused.set(false);
+                return Ok(None);
+            }
+            Ok(Some((mime, body)))
+        };
+        let result = if stream {
+            self.routes.stream(&self.origin, build, consume)
+        } else {
+            self.routes.read(&self.origin, build, consume)
+        };
+        result.map_err(|e| {
+            if refused.get() {
+                Failure::Refused(e)
+            } else {
+                Failure::Link(e)
+            }
+        })
     }
 }
 
@@ -153,6 +174,44 @@ impl Remote {
         &self,
         req: tauri::http::Request<Vec<u8>>,
     ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
+        self.serve(req, 2 * 1024 * 1024, &|conn, id, size, span| {
+            conn.fetch(id, size, span)
+        })
+    }
+
+    /// `audio` for the WebView player, which cannot cope with a late block.
+    pub fn stream(
+        &self,
+        req: tauri::http::Request<Vec<u8>>,
+        plays: &Plays,
+        notify: &dyn Fn(Link),
+    ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
+        let Some(play) = play_id(req.uri()).map(str::to_owned) else {
+            return self.audio(req);
+        };
+        let keep = keeps(req.uri());
+        // Smaller blocks than the desktop decoder's still finish on a weak signal.
+        self.serve(req, 512 * 1024, &|conn, id, size, span| {
+            let (conn, id) = (conn.clone(), id.to_owned());
+            let fetch: Fetch =
+                Arc::new(move |span, limit| conn.attempt(&id, size, span, limit, true));
+            let want = Want {
+                play: &play,
+                size,
+                span,
+                keep,
+                notify,
+            };
+            plays.read(want, &fetch, PATIENCE)
+        })
+    }
+
+    fn serve(
+        &self,
+        req: tauri::http::Request<Vec<u8>>,
+        block: u64,
+        fetch: &Fetcher,
+    ) -> omni_core::Result<tauri::http::Response<Vec<u8>>> {
         use tauri::http::{header, Method, Response};
         let (id, len) = req
             .uri()
@@ -172,17 +231,12 @@ impl Remote {
             Some(v) => crate::playback::range(v.to_str()?, size).ok_or(ERROR)?,
             None => (0, size - 1),
         };
-        let end = end.min(start + 2 * 1024 * 1024 - 1);
+        let end = end.min(start + block - 1);
         let head = req.method() == Method::HEAD;
         let range = format!("bytes {start}-{end}/{size}");
-        // The play ID is only a reuse key, never sent to the server. Hidden
-        // libraries and the desktop decoder omit it and always fetch directly.
-        let startup = !head
-            && req
-                .uri()
-                .query()
-                .and_then(|q| q.strip_prefix("play="))
-                .is_some_and(|v| (1..=43).contains(&v.len()));
+        // The play ID is never sent to the server. Only play= and clip= may keep
+        // a block in memory. Hidden libraries use watch= or no ID and always fetch.
+        let startup = !head && keeps(req.uri());
         let cached = if startup {
             let mut slot = client.prefix.lock().map_err(|_| ERROR)?;
             let hit = slot
@@ -204,7 +258,14 @@ impl Remote {
         let (mime, body) = if let Some(hit) = cached {
             hit
         } else if startup && start == 0 && end == 1 && size > 2 {
-            let (mime, bytes) = client.fetch(id, size, 0, size.min(PREFIX_BYTES) - 1, false)?;
+            let (mime, bytes) = {
+                let span = Span {
+                    start: 0,
+                    end: size.min(PREFIX_BYTES) - 1,
+                    head: false,
+                };
+                fetch(&client, id, size, span)?
+            };
             let probe = bytes[..2].to_vec();
             *client.prefix.lock().map_err(|_| ERROR)? = Some(Prefix {
                 uri: req.uri().clone(),
@@ -214,7 +275,7 @@ impl Remote {
             });
             (mime, probe)
         } else {
-            client.fetch(id, size, start, end, head)?
+            fetch(&client, id, size, Span { start, end, head })?
         };
         let mut builder = Response::builder()
             .header(header::CONTENT_TYPE, mime)
@@ -339,7 +400,17 @@ impl Remote {
             .json()
             .map_err(|_| ERROR.to_owned());
         }
-        let build = |url: &str| Ok(post(url).json(&call));
+        // A position is written every few seconds and only the last one counts.
+        // Do not let one that hangs on a dead tunnel hold back the next.
+        let position = call["op"] == "media" && call["args"]["action"] == "progress";
+        let build = |url: &str| {
+            let request = post(url).json(&call);
+            Ok(if position {
+                request.timeout(Duration::from_secs(15))
+            } else {
+                request
+            })
+        };
         let readonly = match kind {
             "spaces" => call["action"] == "list",
             "privacy" => call["action"] == "status",
@@ -394,9 +465,95 @@ impl Remote {
     }
 }
 
+type Fetcher<'a> = dyn Fn(&Connection, &str, u64, Span) -> Result<Block, String> + 'a;
+
+/// An audiobook, whose player listens to reports about the link.
+fn play_id(uri: &tauri::http::Uri) -> Option<&str> {
+    let query = uri.query()?;
+    query
+        .strip_prefix("play=")
+        .or_else(|| query.strip_prefix("watch="))
+        .filter(|v| (1..=43).contains(&v.len()))
+}
+
+fn keeps(uri: &tauri::http::Uri) -> bool {
+    uri.query().is_some_and(|q| {
+        q.strip_prefix("play=")
+            .or_else(|| q.strip_prefix("clip="))
+            .is_some_and(|v| (1..=43).contains(&v.len()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A listener that answers, hangs or refuses per connection, in order.
+    fn flaky(script: &'static [&'static str]) -> std::io::Result<Connection> {
+        use std::{io::Read, net::TcpListener};
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let origin = format!("http://{}", server.local_addr()?);
+        std::thread::spawn(move || {
+            let mut hung = vec![];
+            for step in script {
+                let (mut stream, _) = server.accept().unwrap();
+                let _ = stream.read(&mut [0; 2048]);
+                match *step {
+                    "hang" => hung.push(stream),
+                    "" => {}
+                    "good" => write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/12\r\nContent-Type: audio/mpeg\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood").unwrap(),
+                    code => write!(stream, "HTTP/1.1 {code} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap(),
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        });
+        Ok(Connection {
+            prefix: Default::default(),
+            space: "primary".into(),
+            origin,
+            client: Client::builder().no_proxy().build().unwrap(),
+            token: "testing".into(),
+            routes: Default::default(),
+        })
+    }
+    #[test]
+    fn only_audiobooks_are_read_ahead_and_only_open_libraries_are_kept() {
+        for (query, book, kept) in [
+            ("?play=1", true, true),
+            ("?watch=1", true, false),
+            ("?clip=1", false, true),
+            ("?clip=", false, false),
+            ("", false, false),
+        ] {
+            let uri = format!("/remote-a-1{query}").parse().unwrap();
+            assert_eq!(
+                (play_id(&uri).is_some(), keeps(&uri)),
+                (book, kept),
+                "{query}"
+            );
+        }
+    }
+    #[test]
+    fn only_a_real_answer_ends_the_retries() -> omni_core::Result<()> {
+        let conn = flaky(&["good", "404", "502", "hang", ""])?;
+        let attempt = || {
+            let span = Span {
+                start: 0,
+                end: 3,
+                head: false,
+            };
+            let id = "a".repeat(32);
+            match conn.attempt(&id, 12, span, Duration::from_millis(200), true) {
+                Ok((_, body)) => String::from_utf8(body).unwrap(),
+                Err(Failure::Refused(_)) => "refused".into(),
+                Err(Failure::Link(_)) => "link".into(),
+            }
+        };
+        // A sleeping Mac behind a gateway answers 502.
+        for expected in ["good", "refused", "link", "link", "link"] {
+            assert_eq!(attempt(), expected);
+        }
+        Ok(())
+    }
     #[test]
     fn truncated_read_retries_same_range_or_restarts_unpublished_file() -> omni_core::Result<()> {
         use std::{io::Read, net::TcpListener};
