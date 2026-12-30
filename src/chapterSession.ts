@@ -24,11 +24,19 @@ export function chapterSession(
   function bind() {
     set('previoustrack', previous)
     set('nexttrack', next)
-    set('play', () => void audio.play().catch(() => {}))
-    set('pause', () => audio.pause())
+    // The iPhone player takes over (steadyAudio): an element that waits for the
+    // network is paused already, and one that seeks must not play yet.
+    const free = (command: string, detail?: number) =>
+      audio.dispatchEvent(new CustomEvent(command, { cancelable: true, detail }))
+    set('play', () => {
+      if (free('playcommand')) void audio.play().catch(() => {})
+    })
+    set('pause', () => {
+      if (free('pausecommand')) audio.pause()
+    })
     set('seekto', ({ seekTime }) => {
-      if (seekTime != null && Number.isFinite(seekTime) && Number.isFinite(audio.duration))
-        audio.currentTime = Math.max(0, Math.min(seekTime, audio.duration))
+      if (seekTime == null || !Number.isFinite(seekTime) || !Number.isFinite(audio.duration)) return
+      if (free('seekcommand', seekTime)) audio.currentTime = Math.max(0, Math.min(seekTime, audio.duration))
     })
   }
   if (audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)

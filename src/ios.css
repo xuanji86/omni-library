@@ -269,8 +269,19 @@ html.ios .mh-detail .ab-player[data-active] {
   z-index: 1;
   background: var(--surface, var(--panel));
 }
-html.ios .playback-dock audio {
-  min-width: 0;
+/* Touch targets are taller than the Mac row these controls come from. */
+html.ios .ab-player .native-audio {
+  grid-template-rows: 44px auto;
+}
+.phone-tools {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+html.ios .phone-tools select {
+  min-height: 44px;
 }
 
 /* A full-height desktop leading slot used to force the second row outside the header. */
