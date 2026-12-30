@@ -25,6 +25,7 @@ function world(rand) {
     paused: true,
     ended: false,
     duration: NaN,
+    playbackRate: 1,
     position: 0,
     blocks: new Map(),
     get currentTime() {
@@ -32,6 +33,7 @@ function world(rand) {
     },
     set currentTime(v) {
       this.position = Math.min(v, LENGTH)
+      if (!this.paused && this.playbackRate && !w.outside && this.duration > 0) w.blind++
       this.ended = false
       emit('seeking')
       this.seeking = this.sought = true
@@ -42,19 +44,24 @@ function world(rand) {
       this.paused = true
       this.ended = false
       this.duration = NaN
+      this.playbackRate = this.defaultPlaybackRate ?? 1
       this.position = 0
       this.seeking = true
       this.sought = false
+      this.started = false
       this.blocks = new Map()
       w.play = url
       request('head')
     },
     play() {
       w.played = w.actions
-      // WebKit can freeze for good when it is told to play before a seek has its data.
-      if (this.seeking && this.sought && !w.outside) w.blind++
+      // WebKit can freeze for good when it is told to play while data is on its way,
+      // or at any speed, since that asks for data.
+      const asked = [...this.blocks.values()].some((b) => b.state === 'asked')
+      if (!w.outside && (asked || this.playbackRate)) w.blind++
       if (this.paused) {
         this.paused = false
+        this.started = true
         if (this.position >= LENGTH) this.currentTime = 0
         if (this.duration > 0) emit('playing')
       }
@@ -117,7 +124,8 @@ function world(rand) {
         report(b, key, ['late', 'waiting'][b.told++])
       }
     }
-    if (element.seeking && element.duration > 0) {
+    // A seek before the first play does not end in WebKit.
+    if (element.seeking && element.started && element.duration > 0) {
       need()
       if (
         element.blocks.get(Math.floor(Math.min(element.position, LENGTH - 0.1) / BLOCK))?.state === 'here'
@@ -132,6 +140,7 @@ function world(rand) {
       const real = element.blocks.get(Math.floor(from / BLOCK))?.state === 'here'
       element.seeking &&= !real
       if (element.seeking) return deliver()
+      if (!element.playbackRate) return deliver()
       element.position = Math.min(LENGTH, from + dt)
       if (real) w.unheard = w.unheard.filter((u) => u.at < from || u.at > element.position)
       else w.unheard.push({ at: from, known: false })
@@ -148,7 +157,15 @@ function world(rand) {
     w.queue.sort((a, b) => a.at - b.at || a.order - b.order)
     while (w.queue.length && w.queue[0].at <= w.time) w.queue.shift().run()
   }
+  // Answers once nothing is on its way.
+  w.quiet = (play, then) =>
+    later(0.2 + rand() * 0.2, () => {
+      const calm = play !== w.play || [...element.blocks.values()].every((b) => b.state !== 'asked')
+      if (calm) then()
+      else w.quiet(play, then)
+    })
   w.element = element
+  w.later = later
   return w
 }
 
@@ -165,6 +182,8 @@ function session(rand, offset = 0) {
     fail: () => s.failed++,
     wait: (on) => (s.waiting = on),
     held: () => s.held,
+    quiet: w.quiet,
+    settle: (then) => w.later(0.1, then),
     now: () => (w.time + w.slept) * 1000,
   })
   w.link = s.player.link
@@ -255,7 +274,7 @@ test('a refused chapter does not run on in silence', () => {
 test('the end of the slider leads on to the next chapter, also from a pause', () => {
   const page = [(s) => s.player.seek(LENGTH), (s) => s.player.toggle()]
   const lock = [
-    (s) => (s.w.element.currentTime = LENGTH),
+    (s) => s.w.listeners.seekcommand({ preventDefault() {}, detail: LENGTH }),
     (s) => s.w.listeners.playcommand({ preventDefault() {} }),
   ]
   const interruption = (s) => void s.w.element.play()
@@ -371,7 +390,10 @@ test('any order of outages, taps, seeks, car controls and late events', () => {
       outsideSeek() {
         if (!(w.element.duration > 0)) return
         w.unheard = []
+        if (rand() < 0.5) return w.listeners.seekcommand({ preventDefault() {}, detail: rand() * 600 })
+        w.outside = true
         w.element.currentTime = rand() * 600
+        w.outside = false
       },
       outsidePlay() {
         if (!w.element.paused || !(w.element.duration > 0) || s.view.phase !== 'paused') return

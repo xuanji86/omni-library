@@ -55,6 +55,8 @@ const STEP: u64 = 128 * 1024;
 const BEHIND: u64 = 512 * 1024;
 /// Smaller reads look at tags and tables, not at sound.
 const SOUND: u64 = 1024;
+/// A request follows a seek sooner than this, and what was read has arrived.
+const QUIET: Duration = Duration::from_millis(200);
 const STOPPED: &str = "播放已切换";
 
 struct Ahead {
@@ -87,6 +89,10 @@ struct State {
     /// Plays that another one replaced. A request that one of them left behind
     /// must not take the place of the chapter on screen.
     retired: VecDeque<String>,
+    /// Requests of the player that still wait for their bytes.
+    busy: u32,
+    /// When one of them last came or was answered.
+    stirred: Option<Instant>,
 }
 impl State {
     fn deliver(&mut self, again: Duration) {
@@ -171,14 +177,52 @@ impl Plays {
         self.0 .1.notify_all();
     }
 
-    pub fn read(&self, want: Want, fetch: &Fetch, patience: Patience) -> Result<Block, String> {
+    /// Returns once the player has all that it asked for. Only then is it safe
+    /// to start it (see `begin` in steadyAudio.ts).
+    pub fn quiet(&self, play: &str) {
         let mut state = self.state();
-        if state.play != want.play {
-            if !state.play.is_empty() && state.retired.iter().any(|old| old == want.play) {
+        while state.play == play {
+            let since = state.stirred.map_or(QUIET, |at| at.elapsed());
+            if state.busy == 0 && since >= QUIET {
+                return;
+            }
+            let pause = QUIET.saturating_sub(since).max(QUIET / 10);
+            state = self
+                .0
+                 .1
+                .wait_timeout(state, pause)
+                .map_or_else(|e| e.into_inner().0, |r| r.0);
+        }
+    }
+    fn stir(&self, play: &str, change: i32) {
+        let mut state = self.state();
+        if state.play == play {
+            state.busy = state.busy.saturating_add_signed(change);
+            state.stirred = Some(Instant::now());
+            self.0 .1.notify_all();
+        }
+    }
+
+    pub fn read(&self, want: Want, fetch: &Fetch, patience: Patience) -> Result<Block, String> {
+        self.enter(want.play)?;
+        self.stir(want.play, 1);
+        let play = want.play;
+        let result = self.deliver(want, fetch, patience);
+        self.stir(play, -1);
+        result
+    }
+    fn enter(&self, play: &str) -> Result<(), String> {
+        let mut state = self.state();
+        if state.play != play {
+            if !state.play.is_empty() && state.retired.iter().any(|old| old == play) {
                 return Err(STOPPED.into());
             }
-            self.switch(&mut state, want.play);
+            self.switch(&mut state, play);
         }
+        Ok(())
+    }
+    fn deliver(&self, want: Want, fetch: &Fetch, patience: Patience) -> Result<Block, String> {
+        let mut state = self.state();
         let mut wait = Wait {
             want: &want,
             patience,
@@ -370,6 +414,13 @@ impl Plays {
         }
         Err(STOPPED.into())
     }
+}
+
+#[tauri::command]
+pub async fn audio_quiet(app: tauri::AppHandle, play: String) {
+    use tauri::Manager;
+    let wait = move || app.state::<Plays>().quiet(&play);
+    let _ = tauri::async_runtime::spawn_blocking(wait).await;
 }
 
 #[cfg(test)]
@@ -624,6 +675,38 @@ mod tests {
         let before = old();
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(old(), before);
+    }
+
+    #[test]
+    fn quiet_waits_for_every_byte_that_was_asked_for() {
+        let server = Arc::new(Server::default());
+        let p = Player::new(&server);
+        p.read("a", 0, 10, true).unwrap();
+        *server.dead.lock().unwrap() = true;
+        let begun = Instant::now();
+        std::thread::scope(|s| {
+            let read = s.spawn(|| p.read("a", 5_000_000, 50_000, true));
+            until("asked", || p.plays.state().busy == 1);
+            let calm = s.spawn(|| {
+                p.plays.quiet("a");
+                begun.elapsed()
+            });
+            std::thread::sleep(QUIET + Duration::from_millis(150));
+            assert!(!calm.is_finished());
+            *server.dead.lock().unwrap() = false;
+            read.join().unwrap().unwrap();
+            let there = begun.elapsed();
+            assert!(calm.join().unwrap() >= there + QUIET - Duration::from_millis(20));
+        });
+        // Another chapter needs no wait for this one.
+        *server.dead.lock().unwrap() = true;
+        std::thread::scope(|s| {
+            s.spawn(|| p.read("a", 7_000_000, 10, true));
+            until("asked", || p.plays.state().busy == 1);
+            let calm = s.spawn(|| p.plays.quiet("a"));
+            p.plays.stop();
+            calm.join().unwrap();
+        });
     }
 
     #[test]

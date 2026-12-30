@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Airplay, Pause, Play } from 'lucide-react'
 import { usePlace } from './api'
@@ -9,14 +10,18 @@ import { useScrub } from './useScrub'
 
 const clock = (s: number) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
 
-// iOS suspends a page that makes no sound, and then nobody hears the network
-// come back. Silence keeps it awake while the chapter waits.
+// Calls back when the player has all data that it asked for.
+const quiet = (play: string, then: () => void) => void invoke('audio_quiet', { play }).then(then, then)
+
+// iOS suspends a page in the background that makes no sound, and then nobody
+// hears the network come back. Silence keeps it awake while the chapter waits.
 let silence: HTMLAudioElement | undefined
-function wait(on: boolean) {
-  if (!on) return silence?.pause()
+let waiting = false
+function hush() {
+  if (!waiting || !document.hidden) return
   if (!silence) {
     const rate = 8000
-    const bytes = new Uint8Array(44 + rate * 10).fill(128)
+    const bytes = new Uint8Array(44 + rate * 28).fill(128)
     const head = new DataView(bytes.buffer)
     const text = (at: number, s: string) => bytes.set(new TextEncoder().encode(s), at)
     text(0, 'RIFF')
@@ -34,11 +39,12 @@ function wait(on: boolean) {
     silence = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })))
     // The loop attribute stops for good after the first round in iOS 27.
     silence.ontimeupdate = () => {
-      if (silence!.currentTime > 5) silence!.currentTime = 0
+      if (silence!.currentTime > 24) silence!.currentTime = 0
     }
   }
   void silence.play().catch(() => {})
 }
+document.addEventListener('visibilitychange', hush)
 type AirPlay = HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void }
 
 // The iPhone and iPad player. WebKit's own controls can stay blank when the
@@ -50,6 +56,7 @@ export function usePhoneAudio(t: (s: string) => string, el: RefObject<HTMLAudioE
   const [view, show] = useState<View>()
   const [drag, scrub] = useState<number>()
   const [rate, setRate] = useState(1)
+  const speed = useRef(1)
   const [speakers, find] = useState(false)
   function stop() {
     const last = player.current?.close()
@@ -96,8 +103,16 @@ export function usePhoneAudio(t: (s: string) => string, el: RefObject<HTMLAudioE
       save,
       end: finish(end),
       fail: finish(fail),
-      wait,
+      wait: (on) => {
+        waiting = on
+        if (on) hush()
+        // Like a play command, stopping it is safe only when all data is there (see steadyAudio).
+        else if (silence && !silence.paused)
+          quiet(el.current?.src.split('=')[1] ?? '', () => waiting || silence!.pause())
+      },
       held: gesture.active,
+      rate: () => speed.current,
+      quiet,
     })
   }
   const gesture = useScrub(scrub, (value) => player.current?.seek(value))
@@ -139,10 +154,8 @@ export function usePhoneAudio(t: (s: string) => string, el: RefObject<HTMLAudioE
           aria-label={t('倍速')}
           value={rate}
           onChange={(e) => {
-            const value = Number(e.target.value)
-            setRate(value)
-            // The default carries over to the next chapter.
-            el.current!.defaultPlaybackRate = el.current!.playbackRate = value
+            setRate((speed.current = Number(e.target.value)))
+            player.current?.adjust()
           }}
         >
           {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => (

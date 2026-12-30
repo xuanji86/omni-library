@@ -8,12 +8,14 @@ export type View = { phase: Phase; position: number; duration: number; dead: boo
 type Media = Pick<
   HTMLMediaElement,
   | 'src'
+  | 'preload'
   | 'currentTime'
   | 'duration'
   | 'paused'
   | 'ended'
   | 'seeking'
   | 'playbackRate'
+  | 'defaultPlaybackRate'
   | 'play'
   | 'pause'
   | 'addEventListener'
@@ -27,10 +29,15 @@ type Options = {
   save: (position: number) => void
   end: () => void
   fail: () => void
-  /** Playback stopped for the network and goes on by itself (true), or no longer waits. */
+  /** There is no sound yet, but it will start by itself (true), or no longer so. */
   wait?: (on: boolean) => void
   /** A finger on the slider keeps the chapter, even when it plays to its end. */
   held?: () => boolean
+  /** Calls back when everything the element asked for has arrived. */
+  quiet?: (play: string, then: () => void) => void
+  /** Calls back when WebKit is done with its part of a play command. */
+  settle?: (then: () => void) => void
+  rate?: () => number
   now?: () => number
 }
 // Sound that starts by itself long after it stopped is a surprise, not a recovery.
@@ -38,7 +45,20 @@ const RESUME = 5 * 60_000
 
 export function steadyAudio(
   el: Media,
-  { open, offset, show, save, end, fail, wait, held, now = Date.now }: Options,
+  {
+    open,
+    offset,
+    show,
+    save,
+    end,
+    fail,
+    wait,
+    held,
+    quiet = (_, then) => then(),
+    settle = (then) => void setTimeout(then, 100),
+    rate = () => 1,
+    now = Date.now,
+  }: Options,
 ) {
   let phase: Phase = 'loading'
   let want = true // what the listener asked for
@@ -56,11 +76,10 @@ export function steadyAudio(
   let ours = false // the next pause event is an echo of our own pause
   let closed = false
   let waiting = false
-  let queued = false // play follows once the seek is done
 
   // Play starts over when the element stands at its very end. Leave a moment to run out.
   const last = () => (duration > 0 ? Math.max(0, duration - 0.1) : Infinity)
-  function expect(on: boolean) {
+  function stay(on: boolean) {
     if (on === waiting) return
     waiting = on
     wait?.(on)
@@ -69,8 +88,7 @@ export function steadyAudio(
   function set(next: Phase) {
     phase = next
     if (Number.isFinite(el.duration) && el.duration > 0) duration = el.duration
-    // After the network returns, wait on until there is sound again.
-    expect(!dead && (phase === 'lost' || (phase === 'loading' && (waiting || !!down))))
+    stay(!dead && (phase === 'lost' || phase === 'loading'))
     show({ phase, position: position(), duration, dead })
   }
   function keep(value: number) {
@@ -78,38 +96,61 @@ export function steadyAudio(
     save(value)
   }
   function hush() {
+    el.playbackRate = 0
     if (el.paused) return
     ours = true
     el.pause()
   }
-  function begin() {
-    queued = false
+  function run() {
     const mine = ++turn
-    el.play().catch((e) => {
-      // Pausing or loading again also rejects the promise.
-      if (closed || mine !== turn || !el.paused || phase === 'lost' || e?.name === 'AbortError') return
-      want = false
-      set('paused')
+    settle(() => {
+      if (closed || mine !== turn || el.paused || el.seeking || phase !== 'loading') return
+      el.playbackRate = rate()
+      floor = hold
+      set('playing')
+      keep(hold)
+    })
+  }
+  // WebKit's media process blocks on a lock when it starts or jumps while the
+  // data is not there yet. That is fine as long as the page can pass the data
+  // on. But after each play command the page waits for the media process, and
+  // then everything freezes for good. So the element is told to play at speed
+  // zero, which reads nothing, and gets its speed when that is over (run).
+  function begin() {
+    const mine = ++turn
+    quiet(play, () => {
+      if (closed || mine !== turn || phase !== 'loading' || down || !el.paused) return
+      el.play().catch((e) => {
+        // Pausing or loading again also rejects the promise.
+        if (closed || mine !== turn || !el.paused || phase === 'lost' || e?.name === 'AbortError') return
+        want = false
+        set('paused')
+      })
     })
   }
   function load() {
     ready = dead = ours = trouble = false
     down = owed = 0
     floor = hold
+    turn++
     const source = open()
     play = source.play
+    el.preload = 'auto'
+    el.defaultPlaybackRate = 0
     el.src = source.url
     set('loading')
-    begin()
   }
   const stalled = () => (trouble || dead ? 'lost' : 'loading')
   function lose(since: number) {
     if (phase === 'paused') return
-    if (phase !== 'playing') return set(stalled())
+    if (phase !== 'playing') {
+      hush()
+      return set(stalled())
+    }
     // The block that never came was first needed `since` ago. Nothing after
     // that moment was heard, whatever the clock says.
     hold = Math.max(floor, el.currentTime - (since / 1000) * (el.playbackRate || 1))
-    expect(!dead)
+    stay(!dead)
     hush()
     set(stalled())
     keep(hold)
@@ -124,22 +165,22 @@ export function steadyAudio(
       return set('paused')
     }
     if (dead) return load()
-    // Still opening: the element goes on by itself.
-    if (!ready && !el.paused) return set('loading')
     resume()
   }
-  // Play only once the seek has its data. AVFoundation holds a lock while it
-  // reads. A play command then blocks WebKit's media process, which blocks the
-  // page, which is what the data comes through. Everything freezes for good.
+  // Never while it runs, for the same reason (see begin).
+  function jump() {
+    if (Math.abs(el.currentTime - hold) <= 0.01) return
+    el.playbackRate = 0
+    el.currentTime = hold
+  }
   function resume() {
-    if (ready) {
-      el.currentTime = hold
-      floor = hold
-    }
     set('loading')
-    if (!el.paused) return
-    if (el.seeking) queued = true
-    else begin()
+    if (!ready) return // loadedmetadata goes on from here
+    floor = hold
+    // An element that never played does not finish a seek, so play comes first.
+    if (el.paused) return begin() // playing goes on from here
+    jump()
+    if (!el.seeking) run() // or seeked does
   }
 
   function over() {
@@ -149,8 +190,7 @@ export function steadyAudio(
   }
 
   function sounds() {
-    // It may have run out already when it began in the last moment.
-    if ((el.paused && !el.ended) || !ready) return
+    if (el.paused || !ready) return
     // Play was pressed on the lock screen or in the car.
     want = true
     if (dead) return load()
@@ -158,39 +198,33 @@ export function steadyAudio(
       hush()
       return set(stalled())
     }
-    if (phase !== 'playing') {
-      // The clock may have run past the place before the outage was known.
-      if (Math.abs(el.currentTime - hold) > 1) el.currentTime = hold
-      floor = hold
-    }
-    set('playing')
-    keep(el.currentTime)
+    if (phase === 'playing') return
+    resume()
   }
 
   const events: Record<string, (e: Event) => void> = {
     loadedmetadata() {
       ready = true
-      if (hold > 0 && hold < el.duration) el.currentTime = hold
+      if (hold >= el.duration) hold = 0
       set(phase)
+      if (phase === 'loading' && !down) resume()
+      // The system may have started it meanwhile, such as after a call.
+      else if (phase === 'paused' && !el.paused) go()
     },
     seeking() {
       // Ours lands on hold anyway. The lock screen moves the element directly.
       if (!ready) return
       hold = floor = Math.min(el.currentTime, last())
       if (phase !== 'paused') return
-      if (el.currentTime > hold) el.currentTime = hold
       set(phase)
       keep(hold)
     },
     seeked() {
-      if (queued && phase === 'loading' && !down && !el.seeking) begin()
+      if (phase === 'loading' && !down && !el.seeking && !el.paused) run()
     },
     playing: sounds,
     timeupdate() {
-      if (el.paused) return
-      // After a seek the element may go on without another playing event.
-      if (phase === 'loading' && ready && !down && el.currentTime > hold + 0.2) return sounds()
-      if (phase !== 'playing') return
+      if (el.paused || phase !== 'playing') return
       set('playing')
       if (Math.abs(el.currentTime - saved) >= 5) keep(el.currentTime)
     },
@@ -198,6 +232,7 @@ export function steadyAudio(
       const echo = ours
       ours = false
       if (echo || !el.paused || el.ended || phase === 'paused') return
+      el.playbackRate = 0 // whoever starts it again
       if (phase === 'playing') hold = el.currentTime
       want = false
       set('paused')
@@ -207,6 +242,10 @@ export function steadyAudio(
     pausecommand(e) {
       e.preventDefault()
       if (phase !== 'paused') halt()
+    },
+    seekcommand(e) {
+      e.preventDefault()
+      seek((e as CustomEvent<number>).detail)
     },
     playcommand(e) {
       e.preventDefault()
@@ -239,7 +278,24 @@ export function steadyAudio(
     else resume()
   }
 
+  function seek(value: number) {
+    hold = floor = Math.min(Math.max(0, value), last())
+    if (phase === 'playing') {
+      // It ended under the finger. From there, play would start over.
+      if (el.paused) jump()
+      resume()
+    } else {
+      if (ready && !dead && (phase === 'paused' || !el.paused)) jump()
+      set(phase)
+    }
+    if (ready) keep(hold)
+  }
+
   return {
+    /** The rate changed. */
+    adjust() {
+      if (phase === 'playing') el.playbackRate = rate()
+    },
     toggle() {
       if (want && phase !== 'paused') halt()
       else go()
@@ -249,14 +305,7 @@ export function steadyAudio(
       want = true
       load()
     },
-    seek(value: number) {
-      hold = floor = Math.min(Math.max(0, value), last())
-      if (ready && !dead) el.currentTime = hold
-      // The chapter ran out while the finger was down.
-      if (phase === 'playing' && el.paused) resume()
-      else set(phase)
-      if (ready) keep(hold)
-    },
+    seek,
     link(report: Link) {
       if (closed || report.play !== play) return
       if (report.state === 'refused') {
@@ -281,7 +330,7 @@ export function steadyAudio(
     close() {
       const place = ready ? position() : undefined
       closed = true
-      expect(false)
+      stay(false)
       for (const name in events) el.removeEventListener(name, events[name])
       return place
     },

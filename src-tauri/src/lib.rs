@@ -451,6 +451,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             audio::audio,
+            stream::audio_quiet,
             #[cfg(target_os = "macos")]
             now_playing::now_playing,
             #[cfg(all(desktop, not(target_os = "macos")))]
