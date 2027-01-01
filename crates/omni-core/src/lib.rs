@@ -290,6 +290,13 @@ impl Runtime {
         }
         Ok(())
     }
+    fn download_access(&self) -> downloads::Access {
+        // Recheck the initiating view at retry time, even if another device
+        // has its own unlocked view. Do not retain a cycle through the queue.
+        let mut view = self.view(self.access.clone());
+        view.gates = Default::default();
+        std::sync::Arc::new(move || view.check_book())
+    }
     fn check_book(&self) -> Result<()> {
         let id = if self.home == self.root {
             "main"
@@ -528,16 +535,15 @@ impl Runtime {
                 Ok(result)
             }
             "jobs" | "mirrors" | "enqueue" | "save_download" | "provider" => {
-                // Opening the download queue cleans abandoned .part files. A
-                // short-lived CLI lookup must never clean another process's job.
                 if library.downloads.is_none() {
                     library.downloads = Some(downloads::Downloads::new(root)?);
                 }
+                let access = matches!(op, "jobs" | "enqueue").then(|| self.download_access());
                 library
                     .downloads
                     .as_mut()
                     .ok_or("服务尚未就绪")?
-                    .dispatch(op, &args)
+                    .request(op, &args, access)
             }
             _ => Err("不支持的命令".into()),
         }

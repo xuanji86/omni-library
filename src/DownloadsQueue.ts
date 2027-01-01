@@ -22,9 +22,15 @@ interface Lane {
   received: number
   speed: number
   failed: boolean
+  reason?: string
 }
 export interface JobStatus {
-  state: 'starting' | 'queued' | 'running' | 'failed' | 'review' | 'ready' | 'cancelled' | 'expired'
+  state:
+    'starting' | 'queued' | 'running' | 'retrying' | 'failed' | 'review' | 'ready' | 'cancelled' | 'expired'
+  retry?: number
+  retryAt?: number
+  failures?: { name: string; reason: string }[]
+  fallbackStatus?: string
   filename?: string
   size?: number
   sha256?: string
@@ -57,6 +63,11 @@ export function active(job: Job) {
   return ['starting', 'queued', 'running'].includes(job.status.state)
 }
 
+// A delayed job still owns its file and token, but need not block quitting.
+export function pending(job: Job) {
+  return active(job) || job.status.state === 'retrying'
+}
+
 export function live(job: Job) {
   return (job.status.expires ?? 0) * 1000 > Date.now()
 }
@@ -80,16 +91,52 @@ export function history(jobs: Job[]) {
   // Only the pickup token survives a restart. Never persist one-use provider tickets.
   return jobs.map(({ status, ...job }) => {
     const { progress: _progress, candidates: _candidates, ...saved } = status
+    if (!fallbackNotice(status, false)) delete saved.fallbackStatus
     return { ...job, status: saved }
   })
 }
 
-export function updateStatuses(jobs: Job[], statuses: Record<string, JobStatus>) {
+// A lost response can leave a charge in doubt. Recovery reports the same
+// warning in "error" because the in-memory provider status is gone.
+export const quotaWarning = '备用来源可能已扣除配额，请先核对后再试'
+
+// A completed search or a restart ends any in-progress provider message.
+export function fallbackNotice(status: JobStatus, live = true) {
+  if (live && (status.state === 'running' || status.state === 'queued')) return status.fallbackStatus
+  if (
+    status.state === 'retrying' ||
+    status.fallbackStatus === quotaWarning ||
+    status.fallbackStatus === '备用来源未登录，请恢复会话' ||
+    status.fallbackStatus === '备用来源搜索失败'
+  )
+    return status.fallbackStatus
+}
+
+export function updateStatuses(
+  jobs: Job[],
+  statuses: Record<string, JobStatus>,
+  observed?: Map<string, JobStatus>,
+) {
   return jobs.map((job) => {
+    // A response issued before "Retry now" must not restore an old deadline.
+    if (observed && observed.get(job.id) !== job.status) return job
     const next = statuses[job.id]
     // The response can be older than a local cancellation or completion.
-    return next && active(job) && job.status.state !== 'starting' ? { ...job, status: next } : job
+    if (!next || !pending(job) || job.status.state === 'starting') return job
+    if (
+      next.state === 'retrying' &&
+      next.retryAt === job.status.retryAt &&
+      !next.failures &&
+      job.status.failures
+    )
+      return { ...job, status: { ...next, failures: job.status.failures } }
+    return { ...job, status: next }
   })
+}
+
+export function downloadMessage(message: string, t: (key: string) => string) {
+  const code = /^镜像返回 HTTP (\d{3})$/.exec(message)
+  return code ? t('镜像返回 HTTP ') + code[1] : t(message)
 }
 
 export function reconcile(jobs: Job[], editions: Local[]) {

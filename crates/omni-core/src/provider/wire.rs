@@ -12,7 +12,11 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 const NETWORK: &str = "连接来源失败";
-const CHALLENGE: &str = "该站点需要浏览器验证，请切换域名";
+const CHALLENGE: &str = "站点要求浏览器验证，应用内无法完成。请稍后重试或使用可信的兼容域名。";
+const REDIRECT: &str = "Z-Library 接口返回了重定向，请核对服务域名";
+const RATE_LIMIT: &str = "Z-Library 请求过于频繁（HTTP 429），请稍后重试";
+const BAD_GATEWAY: &str = "Z-Library 服务暂时不可用（HTTP 502），请稍后重试";
+const UNAVAILABLE: &str = "Z-Library 服务暂时不可用，请稍后重试";
 const UNTRUSTED: &str = "镜像返回了未受信任的地址";
 const FILE_ERROR: &str = "Z-Library 文件不可用";
 const TIMEOUT: &str = "下载超时，请重试";
@@ -30,7 +34,15 @@ pub(super) fn api(
     form: Option<&[(&str, &str)]>,
     session: Option<&Session>,
 ) -> Result<Value> {
-    checked_api(host, path, form, session, || Ok(()))
+    checked_api(host, path, form, session, None, || Ok(()))
+}
+
+fn api_timeout(deadline: Option<Instant>) -> Result<Duration> {
+    let left = deadline.map_or(IO_TIMEOUT, |end| {
+        end.saturating_duration_since(Instant::now())
+    });
+    require(!left.is_zero(), TIMEOUT)?;
+    Ok(left.min(IO_TIMEOUT))
 }
 
 pub(super) fn checked_api(
@@ -38,9 +50,10 @@ pub(super) fn checked_api(
     path: &str,
     form: Option<&[(&str, &str)]>,
     session: Option<&Session>,
+    deadline: Option<Instant>,
     before_send: impl FnOnce() -> Result<()>,
 ) -> Result<Value> {
-    let client = pinned_client(host, IO_TIMEOUT).map_err(|_| NETWORK)?;
+    let client = pinned_client(host, api_timeout(deadline)?).map_err(|_| NETWORK)?;
     let url = format!("https://{host}/eapi/{path}");
     let mut req = match form {
         Some(fields) => client.post(url).form(fields),
@@ -58,15 +71,40 @@ pub(super) fn checked_api(
     // Suppress HTTP diagnostics and untrusted error bodies: both can contain secrets.
     // DNS resolution can outlast a cancellation or a change of permission.
     before_send()?;
-    let resp = req.timeout(IO_TIMEOUT).send().map_err(|_| NETWORK)?;
+    let resp = req.timeout(api_timeout(deadline)?).send().map_err(|e| {
+        if deadline.is_some() && e.is_timeout() {
+            TIMEOUT
+        } else {
+            NETWORK
+        }
+    })?;
+    api_response(path, resp)
+}
+
+fn api_response(path: &str, resp: reqwest::blocking::Response) -> Result<Value> {
     let status = resp.status();
-    require(!status.is_redirection(), CHALLENGE)?;
+    require(!status.is_redirection(), REDIRECT)?;
+    require(
+        resp.headers()
+            .get("cf-mitigated")
+            .is_none_or(|v| v != "challenge"),
+        CHALLENGE,
+    )?;
+    require(status != 429, RATE_LIMIT)?;
+    require(status != 502, BAD_GATEWAY)?;
     let mut raw = Vec::new();
     resp.take(2_000_001)
         .read_to_end(&mut raw)
         .map_err(|_| NETWORK)?;
     require(raw.len() <= 2_000_000, INVALID)?;
-    let obj: Value = serde_json::from_slice(&raw).map_err(|_| CHALLENGE)?;
+    // A gateway error can also be HTML. Only identify a browser check by
+    // explicit evidence, without returning any part of the remote page.
+    if raw.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
+        let html = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+        require(!html.contains("<title>checking your browser"), CHALLENGE)?;
+    }
+    require(!status.is_server_error(), UNAVAILABLE)?;
+    let obj: Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
     require(obj.is_object(), INVALID)?;
     if status.as_u16() != 200 || !(obj["success"] == 1 || obj["success"] == true) {
         return Err(match (path, status.as_u16()) {
@@ -79,8 +117,15 @@ pub(super) fn checked_api(
     Ok(obj)
 }
 
-pub(super) fn profile(session: &Session) -> Result<Value> {
-    let user = &api(&session.host, "user/profile", None, Some(session))?["user"];
+pub(super) fn profile(session: &Session, deadline: Option<Instant>) -> Result<Value> {
+    let user = &checked_api(
+        &session.host,
+        "user/profile",
+        None,
+        Some(session),
+        deadline,
+        || Ok(()),
+    )?["user"];
     require(text(&user["id"]) == session.uid, RELOGIN)?;
     let field = |key: &str, alt: &str| number(user.get(key).unwrap_or(&user[alt]));
     Ok(json!({
@@ -210,7 +255,7 @@ pub(super) fn claim(
     hit: &Value,
     stop: &dyn Fn() -> bool,
     report: &Progress,
-    timeout: u64,
+    deadline: Instant,
     before_charge: impl FnOnce() -> Result<()>,
 ) -> Result<File> {
     // The file endpoint can debit quota even if the response is lost. Its
@@ -221,6 +266,7 @@ pub(super) fn claim(
         &format!("book/{id}/file"),
         None,
         Some(session),
+        Some(deadline),
         before_charge,
     )?;
     let raw = [
@@ -237,7 +283,8 @@ pub(super) fn claim(
         raw,
     )?;
     let started = Instant::now();
-    let timeout = Duration::from_secs(timeout);
+    // The quota check and link resolution spent part of the same job budget.
+    let timeout = deadline.saturating_duration_since(started);
     for _ in 0..5 {
         require(!stop(), "已取消")?;
         // reqwest 0.12 blocking ClientBuilder::timeout bounds each Read call.
@@ -252,7 +299,10 @@ pub(super) fn claim(
             request = request.header(COOKIE, value);
         }
         require(!stop(), "已取消")?;
-        require(started.elapsed() < timeout, TIMEOUT)?;
+        let left = io_timeout(timeout, started.elapsed())?;
+        if left < IO_TIMEOUT {
+            request = request.timeout(left);
+        }
         let response = request
             .send()
             .map_err(|e| if e.is_timeout() { TIMEOUT } else { NETWORK })?;
@@ -284,6 +334,67 @@ pub(super) fn claim(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn api_errors_distinguish_gateway_redirect_and_browser_check() -> Result<()> {
+        for (status, body, expected) in [
+            (502, "<title>502 Bad Gateway</title>", BAD_GATEWAY),
+            (503, "<title>Service Unavailable</title>", UNAVAILABLE),
+            (503, "<title>Checking your browser ...</title>", CHALLENGE),
+            (429, "slow down", RATE_LIMIT),
+            (302, "", REDIRECT),
+            (200, "<html>secret</html>", INVALID),
+            (200, "{", INVALID),
+            (401, r#"{"success":false}"#, RELOGIN),
+        ] {
+            let resp = http::Response::builder().status(status).body(body)?;
+            let err = api_response("user/profile", resp.into()).unwrap_err();
+            assert_eq!(err.to_string(), expected, "HTTP {status}");
+        }
+        let challenge = http::Response::builder()
+            .status(403)
+            .header("cf-mitigated", "challenge")
+            .body("private")?;
+        assert_eq!(
+            api_response("book/search", challenge.into())
+                .unwrap_err()
+                .to_string(),
+            CHALLENGE
+        );
+        let ok = http::Response::new(r#"{"success":1,"title":"<title>Checking your browser"}"#);
+        assert_eq!(api_response("book/search", ok.into())?["success"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn expired_budget_stops_profile_and_link_before_network_or_charge() {
+        let session = Session {
+            host: "sample".into(),
+            uid: "17".into(),
+            key: "example-session".into(),
+        };
+        assert_eq!(api_timeout(None).unwrap(), IO_TIMEOUT);
+        assert!(
+            api_timeout(Some(Instant::now() + Duration::from_secs(3))).unwrap()
+                <= Duration::from_secs(3)
+        );
+        let expired = Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            profile(&session, Some(expired)).unwrap_err().to_string(),
+            TIMEOUT
+        );
+        let report: Progress = Arc::new(|_| panic!("expired transfer started"));
+        let err = claim(
+            &session,
+            &json!({"id":"1:hash"}),
+            &|| false,
+            &report,
+            expired,
+            || panic!("expired claim reached the charging gate"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), TIMEOUT);
+    }
 
     #[test]
     fn idle_bound_is_separate_from_the_file_deadline() -> Result<()> {

@@ -111,6 +111,18 @@
 .dl-history .dl-row .line:first-child {
   align-items: first baseline;
 }
+.dl-retry,
+.dl-failures {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dl-failures summary {
+  cursor: pointer;
+  color: var(--sub);
+}
+.dl-failures small {
+  margin-top: 4px;
+}
 .dl-row > .dl-test {
   text-align: right;
   max-width: 28%;

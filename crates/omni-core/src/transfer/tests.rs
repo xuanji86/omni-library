@@ -43,6 +43,37 @@ fn verify(mut file: File) {
 }
 
 #[test]
+fn slow_cdn_headers_allow_a_verified_file_but_body_stalls_still_time_out() -> Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()?
+        .block_on(async {
+            let mut src = route("book");
+            src["downloadHosts"] = json!(["cdn.example.org"]);
+            let delayed = async |url: Url| {
+                if url.host_str() == Some("example.org") {
+                    return Ok(redirect("https://cdn.example.org/file"));
+                }
+                tokio::time::sleep(Duration::from_secs(36)).await;
+                Ok(bytes(b"abc"))
+            };
+            verify(retrieve(&src, MD5, 3, &Cell::new(0), &delayed).await?);
+
+            let stalled = async |_| std::future::pending().await;
+            let err = retrieve(&src, MD5, 3, &Cell::new(0), &stalled)
+                .await
+                .unwrap_err();
+            assert_eq!(err.to_string(), NETWORK);
+            let start = tokio::time::Instant::now();
+            let err = read_chunk::<()>(std::future::pending()).await.unwrap_err();
+            assert_eq!(err.to_string(), NETWORK);
+            assert_eq!(start.elapsed(), Duration::from_secs(12));
+            Ok(())
+        })
+}
+
+#[test]
 fn pin_only_public_addresses_and_recheck_redirects() {
     let public = "1.1.1.1:443".parse().unwrap();
     let v6 = "[2606:4700:4700::1111]:443".parse().unwrap();
@@ -282,4 +313,70 @@ fn cancellation_interrupts_blocked_fetch_and_timeout_prevents_start() {
         None,
     );
     assert_eq!(timeout.unwrap_err().to_string(), "下载超时，请重试");
+}
+
+#[test]
+fn shared_cdn_yields_a_slot_to_independent_routes_then_fails_over() {
+    let mut a = route("a");
+    let mut b = route("b");
+    a["downloadHosts"] = json!(["cdn.example.org", "static.example.org"]);
+    b["downloadHosts"] = json!(["static.example.org", "cdn.example.org"]);
+    let order = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = order.clone();
+    let (file, winner) = job()
+        .run(
+            vec![a, b, route("c")],
+            Limits {
+                parallel: 2,
+                ..LIMITS
+            },
+            async move |url: Url| {
+                let name = url.path_segments().unwrap().next().unwrap().to_owned();
+                seen.borrow_mut().push(name.clone());
+                match name.as_str() {
+                    "a" => {
+                        tokio::task::yield_now().await;
+                        Err("镜像返回 HTTP 504".into())
+                    }
+                    "c" => std::future::pending().await,
+                    "b" => Ok(bytes(b"abc")),
+                    _ => unreachable!(),
+                }
+            },
+        )
+        .unwrap();
+    verify(file);
+    assert_eq!(winner, "b");
+    assert_eq!(order.borrow().as_slice(), ["a", "c", "b"]);
+}
+
+#[test]
+fn prepare_after_two_errors_does_not_abort_an_independent_winner() {
+    let started = Rc::new(Cell::new(false));
+    let check = started.clone();
+    let (file, winner) = job()
+        .run_with(
+            vec![route("bad"), route("missing"), route("winner")],
+            LIMITS,
+            async move |url: Url, _| match url.path_segments().unwrap().next().unwrap() {
+                "winner" => {
+                    while !check.get() {
+                        tokio::task::yield_now().await;
+                    }
+                    Ok(bytes(b"abc"))
+                }
+                "missing" => Err("镜像返回 HTTP 404".into()),
+                _ => Err("镜像返回 HTTP 504".into()),
+            },
+            None,
+            |failures, exhausted| {
+                assert_eq!(failures, 2);
+                started.set(true);
+                exhausted
+            },
+        )
+        .unwrap();
+    assert!(started.get());
+    assert_eq!(winner, "winner");
+    verify(file);
 }

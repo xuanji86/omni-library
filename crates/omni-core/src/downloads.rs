@@ -21,6 +21,10 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod pending;
+use pending::Plan;
+
+pub(super) type Access = Arc<dyn Fn() -> Result<()> + Send + Sync>;
 pub type Progress = Arc<dyn Fn(Value) + Send + Sync>;
 pub type Stop = Arc<AtomicBool>;
 #[derive(Debug)]
@@ -78,17 +82,20 @@ pub fn filename(title: &str, hash: &str, ext: &str) -> String {
 }
 
 pub struct Downloads {
-    queue: Arc<Queue>,
+    home: PathBuf,
+    queue: Option<Arc<Queue>>,
     store: Store,
     provider: Provider,
 }
 
 impl Downloads {
     pub(super) fn transferring(&self) -> bool {
-        self.queue.pool.lock().map_or(true, |pool| {
-            pool.jobs
-                .values()
-                .any(|job| matches!(job.status["state"].as_str(), Some("queued" | "running")))
+        self.queue.as_ref().is_some_and(|q| {
+            q.pool.lock().map_or(true, |pool| {
+                pool.jobs
+                    .values()
+                    .any(|job| matches!(job.status["state"].as_str(), Some("queued" | "running")))
+            })
         })
     }
 
@@ -96,9 +103,10 @@ impl Downloads {
         let store = Store::new(home)?;
         let provider = Provider::new(home, &store.provider())?;
         Ok(Self {
+            home: home.into(),
             store,
             provider,
-            queue: Queue::start(home)?,
+            queue: None,
         })
     }
 
@@ -106,8 +114,18 @@ impl Downloads {
         self.provider.catalog_changed()
     }
 
-    pub fn dispatch(&mut self, op: &str, args: &Value) -> Result<Value> {
+    #[cfg(test)]
+    fn dispatch(&mut self, op: &str, args: &Value) -> Result<Value> {
+        self.request(op, args, None)
+    }
+
+    pub fn request(&mut self, op: &str, args: &Value, access: Option<Access>) -> Result<Value> {
         require(args.is_object(), INVALID)?;
+        // Inspecting source settings must not acquire the worker lease,
+        // clean partials or restart another window's pending transfers.
+        if matches!(op, "enqueue" | "jobs") && self.queue.is_none() {
+            self.queue = Some(Queue::open(&self.home, self.store.clone(), access.clone())?);
+        }
         match op {
             "mirrors" => {
                 let view = self.store.dispatch(args)?;
@@ -128,14 +146,18 @@ impl Downloads {
                     self.provider.dispatch(args)
                 }
             }
-            "enqueue" => self.enqueue(args),
-            "jobs" => self.queue.jobs(args),
-            "save_download" => save(&self.queue.home, args),
+            "enqueue" => self.enqueue(args, access),
+            "jobs" => self.queue.as_ref().ok_or(INVALID)?.jobs(args),
+            "save_download" => save(&self.home, args),
             _ => Err("未知下载操作".into()),
         }
     }
 
-    fn enqueue(&mut self, args: &Value) -> Result<Value> {
+    fn enqueue(&mut self, args: &Value, access: Option<Access>) -> Result<Value> {
+        require(
+            args.is_object() && args.get("mirrorsOnly").is_none_or(Value::is_boolean),
+            INVALID,
+        )?;
         let id = match args.get("token") {
             Some(v) => v.as_str().ok_or(INVALID)?.to_owned(),
             None => crate::token(),
@@ -153,11 +175,15 @@ impl Downloads {
             INVALID,
         )?;
         // Dispatch is serial; reserve capacity before consuming a one-shot provider ticket.
-        self.queue.check_slot(&id)?;
+        let queue = self.queue.as_ref().ok_or(INVALID)?;
+        queue.check_slot(&id)?;
         let run: Fallback = if let Some(ticket) = args.get("ticket") {
             let ticket = ticket.as_str().ok_or(INVALID)?;
-            require(is_token(ticket) && args.get("md5").is_none(), INVALID)?;
-            self.provider.manual(ticket)?
+            require(
+                is_token(ticket) && args.get("md5").is_none() && args["mirrorsOnly"] != true,
+                INVALID,
+            )?;
+            self.provider.manual_with_access(ticket, access)?
         } else {
             let md5 = args["md5"]
                 .as_str()
@@ -168,78 +194,64 @@ impl Downloads {
                 .get("mirror")
                 .map_or(Some("auto"), Value::as_str)
                 .ok_or(INVALID)?;
-            let (title,ext,size) = ro(&self.queue.home.join("catalog-local.sqlite"))?
-                .query_row("select w.书名,f.格式,f.大小 from files f join works w using(work_id)
-                    where md5=?1 and coalesce(f.损坏,'')!='Y' and coalesce(f.下架,'') not in ('no','del') and f.大小>0",
-                    [&md5],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?)))
-                .optional()?.ok_or("媒体库中没有此文件或该版本不可下载")?;
-            require(DOWNLOAD_FORMATS.contains(&ext.as_str()), "该版本不可下载")?;
-            let name = filename(&title, &md5, &ext);
-            let store = self.store.clone();
-            let (sources, reason) = store.select(requested, &md5)?;
-            let config = store.provider();
+            let (mut sources, reason) = self.store.select(requested, &md5)?;
+            let config = self.store.provider();
             self.provider.sync(&config)?;
-            let fallback =
-                if requested == "auto" && config["enabled"] == true && config["fallback"] == true {
-                    self.provider.fallback(&md5)
-                } else {
-                    None
-                };
-            require(!sources.is_empty() || fallback.is_some(), reason)?;
-            Box::new(move |stop, progress, timeout| {
-                if !sources.is_empty() {
-                    let started = Instant::now();
-                    match transfer::race(
-                        sources,
-                        &md5,
-                        size,
-                        transfer::Limits {
-                            parallel: parallel as usize,
-                            timeout,
-                        },
-                        stop.clone(),
-                        progress.clone(),
-                        Some(store),
-                    ) {
-                        Ok((file, source)) => {
-                            return Ok(Outcome::Ready {
-                                started,
-                                file,
-                                name,
-                                size,
-                                source,
-                            })
-                        }
-                        Err(e) if fallback.is_none() || stop.load(Ordering::Acquire) => {
-                            return Err(e)
-                        }
-                        Err(_) => {}
-                    }
-                }
-                require(!stop.load(Ordering::Acquire), "已取消")?;
-                fallback.ok_or("镜像暂不可用")?(stop, progress, timeout)
-            })
+            let fallback_enabled = requested == "auto"
+                && args["mirrorsOnly"] != true
+                && config["enabled"] == true
+                && config["fallback"] == true;
+            let prepare = if fallback_enabled {
+                self.provider.prepare_fallback(&md5, access.clone())
+            } else {
+                None
+            };
+            let paused = sources.is_empty() && prepare.is_none() && requested == "auto";
+            if paused {
+                sources = self.store.select_for_retry(requested, &md5)?.0;
+            }
+            let mut plan = Plan::new(
+                &self.home,
+                &md5,
+                requested,
+                &sources,
+                parallel as usize,
+                timeout,
+            )?;
+            plan.access = access;
+            require(!sources.is_empty() || prepare.is_some(), reason)?;
+            if paused {
+                plan.defer("镜像暂不可用", now());
+            }
+            let state = plan.status();
+            let unauthenticated = !paused && fallback_enabled && prepare.is_none();
+            queue.schedule(id.clone(), plan, prepare, unauthenticated)?;
+            return Ok(json!({"token":id,"state":state["state"]}));
         };
-        self.queue.submit(&id, timeout, run);
+        queue.submit(&id, timeout, run);
         Ok(json!({"token":id,"state":"queued"}))
     }
 }
 
 impl Drop for Downloads {
     fn drop(&mut self) {
-        self.queue.close();
+        if let Some(queue) = &self.queue {
+            queue.close();
+        }
     }
 }
 
 struct Job {
     stop: Stop,
     status: Value,
+    plan: Option<Plan>,
 }
 #[derive(Default)]
 struct Pool {
     jobs: HashMap<String, Job>,
     waiting: VecDeque<(String, u64, Fallback)>,
     closed: bool,
+    owner: Option<Arc<File>>,
 }
 impl Pool {
     // The sweep is periodic, but a one-use review ticket expires on the clock.
@@ -256,6 +268,7 @@ impl Pool {
 }
 struct Queue {
     home: PathBuf,
+    store: Store,
     pool: Mutex<Pool>,
     wake: Condvar,
 }
@@ -300,13 +313,56 @@ fn remove_file(path: &Path) -> Result<()> {
 }
 
 impl Queue {
+    #[cfg(test)]
     fn start(home: &Path) -> Result<Arc<Self>> {
+        Self::open(home, Store::new(home)?, None)
+    }
+
+    fn open(home: &Path, store: Store, access: Option<Access>) -> Result<Arc<Self>> {
         let queue = Arc::new(Self {
             home: home.into(),
+            store,
             pool: Mutex::default(),
             wake: Condvar::new(),
         });
-        queue.clean(&mut queue.pool.lock().unwrap(), true)?;
+        {
+            // Recovery, checkpoint cleanup and queue submission need a single owner.
+            // A second runtime must never replay the same file or claim.
+            let path = home.join("Mirrors/queue.lock");
+            crate::paths::check_link(&path)?;
+            let owner = File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)?;
+            owner
+                .try_lock()
+                .map_err(|_| "另一个应用正在使用此下载队列")?;
+            let db = open_db(home)?;
+            db.execute_batch("CREATE TABLE IF NOT EXISTS download_pending(
+                 token TEXT PRIMARY KEY, md5 TEXT UNIQUE NOT NULL, serial TEXT NOT NULL, plan TEXT);")?;
+            let mut pool = queue.pool.lock().unwrap();
+            pool.owner = Some(Arc::new(owner));
+            // NULL is the crash barrier before an external claim. Never
+            // replay it, and release its digest for a later explicit decision.
+            {
+                let mut q = db.prepare("select token from download_pending where plan is null")?;
+                for entry in q.query_map([], |r| r.get::<_, String>(0))? {
+                    let id = entry?;
+                    if is_token(&id) {
+                        pool.jobs.insert(id, Job{stop:Arc::default(),plan:None,status:json!({
+                            "state":"failed","error":"备用来源可能已扣除配额，请先核对后再试","expires":now()+TTL})});
+                    }
+                }
+                db.execute("delete from download_pending where plan is null", [])?;
+            }
+            queue.clean(&mut pool, true)?;
+            for (id, mut plan) in Plan::load(&db)? {
+                plan.access = access.clone();
+                queue.add_plan(&mut pool, id, plan, None, false);
+            }
+        }
         for number in 0..WORKERS {
             let q = queue.clone();
             if let Err(e) = thread::Builder::new()
@@ -327,6 +383,7 @@ impl Queue {
             job.stop.store(true, Ordering::Release);
         }
         pool.waiting.clear();
+        pool.owner.take();
         self.wake.notify_all();
     }
 
@@ -359,6 +416,18 @@ impl Queue {
                 let entry = entry?;
                 let name = entry.file_name();
                 let id = name.to_string_lossy();
+                if let Some(serial) = id.strip_prefix("resume-").filter(|s| is_token(s)) {
+                    if entry.file_type()?.is_dir()
+                        && !db.query_row(
+                            "select exists(select 1 from download_pending where serial=?)",
+                            [serial],
+                            |r| r.get::<_, bool>(0),
+                        )?
+                    {
+                        crate::paths::check_link(&entry.path())?;
+                        fs::remove_dir_all(entry.path())?;
+                    }
+                }
                 if entry.file_type()?.is_file()
                     && (part.is_match(&id)
                         || (is_token(&id)
@@ -386,11 +455,54 @@ impl Queue {
         require(
             pool.jobs
                 .values()
-                .filter(|job| matches!(job.status["state"].as_str(), Some("queued" | "running")))
+                .filter(|job| {
+                    matches!(
+                        job.status["state"].as_str(),
+                        Some("queued" | "running" | "retrying")
+                    )
+                })
                 .count()
                 < LIMIT,
             "队列已满，请稍后重试",
         )
+    }
+
+    fn schedule(
+        &self,
+        id: String,
+        plan: Plan,
+        prepare: Option<crate::provider::Prepare>,
+        unauthenticated: bool,
+    ) -> Result<()> {
+        let mut pool = self.pool.lock().unwrap();
+        plan.insert(&open_db(&self.home)?, &id)?;
+        self.add_plan(&mut pool, id, plan, prepare, unauthenticated);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn add_plan(
+        &self,
+        pool: &mut Pool,
+        id: String,
+        plan: Plan,
+        prepare: Option<crate::provider::Prepare>,
+        unauthenticated: bool,
+    ) {
+        let run = plan.runner(&id, &self.home, &self.store, prepare);
+        let mut status = plan.status();
+        if unauthenticated {
+            status["fallbackStatus"] = json!("备用来源未登录，请恢复会话");
+        }
+        pool.waiting.push_back((id.clone(), plan.timeout, run));
+        pool.jobs.insert(
+            id,
+            Job {
+                stop: Arc::default(),
+                status,
+                plan: Some(plan),
+            },
+        );
     }
 
     fn submit(&self, id: &str, timeout: u64, run: Fallback) {
@@ -400,6 +512,7 @@ impl Queue {
             Job {
                 stop: Arc::new(AtomicBool::new(false)),
                 status: json!({"state":"queued"}),
+                plan: None,
             },
         );
         pool.waiting.push_back((id.into(), timeout, run));
@@ -414,6 +527,8 @@ impl Queue {
             INVALID,
         )?;
         let cancel = args["cancel"] == true;
+        let retry_now = args["retryNow"] == true;
+        require(!cancel || !retry_now, INVALID)?;
         let mut pool = self.pool.lock().unwrap();
         let mut results = json!({});
         let mut db = None;
@@ -421,7 +536,17 @@ impl Queue {
             let id = token.as_str().ok_or(INVALID)?;
             if !cancel {
                 pool.discard_expired(id);
-                if let Some(job) = pool.jobs.get(id) {
+                if let Some(job) = pool.jobs.get_mut(id) {
+                    if retry_now && job.status["state"] == "retrying" {
+                        if let Some(plan) = &mut job.plan {
+                            let mut next = plan.clone();
+                            next.due = 0.;
+                            require(next.save(&open_db(&self.home)?, id)?, INVALID)?;
+                            *plan = next;
+                            job.status = plan.status();
+                            self.wake.notify_one();
+                        }
+                    }
                     results[id] = job.status.clone();
                     continue;
                 }
@@ -432,16 +557,22 @@ impl Queue {
             }
             let db = db.as_mut().unwrap();
             if cancel {
+                let tx = db.transaction()?;
+                tx.execute("delete from download_pending where token=?", [id])?;
+                tx.execute("delete from ready_hash where token=?", [id])?;
+                let had_file = tx.execute("delete from ready where token=?", [id])? > 0;
+                tx.commit()?;
                 if let Some(job) = pool.jobs.remove(id) {
                     job.stop.store(true, Ordering::Release);
                     pool.waiting.retain(|(key, _, _)| key != id);
+                    if let Some(plan) = job.plan {
+                        plan.discard(&self.home);
+                    }
+                    self.wake.notify_all();
                 }
-                let tx = db.transaction()?;
-                tx.execute("delete from ready_hash where token=?", [id])?;
-                if tx.execute("delete from ready where token=?", [id])? > 0 {
+                if had_file {
                     remove_file(&ready_dir(&self.home)?.join(id))?;
                 }
-                tx.commit()?;
             }
             results[id] = ready_status(&self.home, db, id)?;
         }
@@ -451,7 +582,7 @@ impl Queue {
     fn worker(self: Arc<Self>, number: usize) {
         let mut sweep = Instant::now();
         loop {
-            let (id, stop, timeout, run) = {
+            let (id, stop, timeout, run, owner) = {
                 let mut pool = self.pool.lock().unwrap();
                 loop {
                     if pool.closed {
@@ -463,14 +594,26 @@ impl Queue {
                         }
                         sweep = Instant::now();
                     }
-                    if let Some((id, timeout, run)) = pool.waiting.pop_front() {
+                    let time = now();
+                    let mut wait = 60f64;
+                    let ready = pool.waiting.iter().position(|(id, _, _)| {
+                        let due = pool.jobs[id].plan.as_ref().map_or(0., |p| p.due);
+                        wait = wait.min(due - time);
+                        due <= time
+                    });
+                    if let Some(index) = ready {
+                        let (id, timeout, run) = pool.waiting.remove(index).unwrap();
                         let job = pool.jobs.get_mut(&id).unwrap();
-                        job.status = json!({"state":"running"});
-                        break (id, job.stop.clone(), timeout, run);
+                        job.status["state"] = json!("running");
+                        if let Some(data) = job.status.as_object_mut() {
+                            data.remove("error");
+                            data.remove("retryAt");
+                        }
+                        break (id, job.stop.clone(), timeout, run, pool.owner.clone());
                     }
                     pool = self
                         .wake
-                        .wait_timeout(pool, Duration::from_secs(60))
+                        .wait_timeout(pool, Duration::from_secs_f64(wait.max(0.001)))
                         .unwrap()
                         .0;
                 }
@@ -480,23 +623,81 @@ impl Queue {
             }))
             .unwrap_or_else(|_| Err("下载中断，请重试".into()));
             let mut pool = self.pool.lock().unwrap();
+            // Retain the lease until a closing worker can no longer write a
+            // checkpoint. Release before publishing a terminal state under lock.
+            drop(owner);
+            if pool.closed {
+                return;
+            }
             if let Some(job) = pool
                 .jobs
                 .get_mut(&id)
                 .filter(|j| Arc::ptr_eq(&j.stop, &stop))
             {
-                match result {
-                    Ok(None) => {
-                        pool.jobs.remove(&id);
-                    }
+                let mut plan = job.plan.take();
+                let complete = matches!(result, Ok(None));
+                let mut status = match result {
+                    Ok(None) => Value::Null,
                     Ok(Some(entries)) => {
-                        job.status =
-                            json!({"state":"review","candidates":entries,"expires":now()+900.})
+                        json!({"state":"review","candidates":entries,"expires":now()+900.})
                     }
                     Err(err) => {
-                        job.status =
-                            json!({"state":"failed","error":err.to_string(),"expires":now()+TTL})
+                        json!({"state":"failed","error":err.to_string(),"expires":now()+TTL})
                     }
+                };
+                if !complete {
+                    for key in ["failures", "fallbackStatus"] {
+                        if let Some(value) = job.status.get(key) {
+                            status[key] = value.clone();
+                        }
+                    }
+                }
+                if let Some(plan) = plan.as_mut() {
+                    if let Some(error) = status["error"].as_str() {
+                        if plan.defer(error, now()) {
+                            match open_db(&self.home).and_then(|db| plan.save(&db, &id)) {
+                                Ok(true) => {
+                                    let mut waiting = plan.status();
+                                    if let Some(failures) = status.get("failures") {
+                                        waiting["failures"] = failures.clone();
+                                    }
+                                    let run = plan.runner(&id, &self.home, &self.store, None);
+                                    job.status = waiting;
+                                    job.plan = Some(plan.clone());
+                                    pool.waiting.push_back((id, plan.timeout, run));
+                                    self.wake.notify_all();
+                                    continue;
+                                }
+                                Ok(false) => {
+                                    status["fallbackStatus"] =
+                                        json!("备用来源可能已扣除配额，请先核对后再试");
+                                }
+                                Err(_) => status["error"] = json!("下载任务已中断，请重试"),
+                            }
+                        }
+                    }
+                    if !complete
+                        && open_db(&self.home)
+                            .and_then(|db| {
+                                // A local staging or commit failure can follow a paid
+                                // transfer. Preserve the warning for that path too.
+                                let paid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM download_pending WHERE token=? AND plan IS NULL)",[&id],|r|r.get(0))?;
+                                if paid && status["state"]=="failed" {
+                                    status["fallbackStatus"]=json!("备用来源可能已扣除配额，请先核对后再试");
+                                }
+                                db.execute("delete from download_pending where token=?", [&id])?;
+                                Ok(())
+                            })
+                            .is_err()
+                    {
+                        eprintln!("清理下载状态失败");
+                    }
+                    plan.discard(&self.home);
+                }
+                if complete {
+                    pool.jobs.remove(&id);
+                } else {
+                    job.status = status;
                 }
             }
             self.wake.notify_all();
@@ -519,6 +720,20 @@ impl Queue {
                     .get_mut(&id)
                     .filter(|j| Arc::ptr_eq(&j.stop, &stop))
                 {
+                    if let Some(message) = value.get("fallbackStatus") {
+                        job.status["fallbackStatus"] = message.clone();
+                        return;
+                    }
+                    if let Some(lanes) = value["mirrors"].as_array() {
+                        let failures: Vec<_> = lanes
+                            .iter()
+                            .filter(|l| l["failed"] == true)
+                            .map(|l| json!({"name":l["name"],"reason":l["reason"]}))
+                            .collect();
+                        if !failures.is_empty() {
+                            job.status["failures"] = Value::Array(failures);
+                        }
+                    }
                     job.status["progress"] = value;
                 }
             })
@@ -556,6 +771,7 @@ impl Queue {
         )?;
         let mut db = open_db(&self.home)?;
         let tx = db.transaction()?;
+        tx.execute("DELETE FROM download_pending WHERE token=?", [id])?;
         tx.execute("insert or replace into ready(token,filename,size,source,expires,seconds) values(?,?,?,?,?,?)",
                    params![id,name,size,source,now()+TTL,started.elapsed().as_secs_f64()])?;
         tx.execute(

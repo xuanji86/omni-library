@@ -19,8 +19,16 @@ use url::Url;
 const INVALID: &str = "镜像配置无效";
 const MAX_CONFIG: u64 = 2_000_000;
 const MAX_SAMPLE: u64 = 8 * 1024 * 1024;
+// Include the landing page, redirects and the CDN's wait for the first byte.
+const PROBE_TIMEOUT: u64 = 120;
 const COOLDOWN: u64 = 30 * 60;
 const FAILURE_LIMIT: u64 = 3;
+// A file miss spans the automatic retry schedule. A manual choice can still
+// try it immediately, and a verified copy clears the miss.
+const MISSING_TTL: u64 = 60 * 60;
+// # lazy: 每个来源只存最近 32 个样本和 64 条缺失记录，需更大历史时迁移至 SQLite。
+const SAMPLE_WINDOW: usize = 32;
+const MAX_MISSING: usize = 64;
 static HOST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$").unwrap());
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9.-]{1,90}$").unwrap());
@@ -213,6 +221,26 @@ fn parse(data: &[u8]) -> Result<Value> {
 fn enabled(entry: &Value) -> bool {
     entry["enabled"].as_bool().unwrap_or(true)
 }
+pub(super) fn file_missing(reason: &str) -> bool {
+    matches!(
+        reason,
+        "镜像返回 HTTP 404"
+            | "镜像返回 HTTP 410"
+            | "该文件没有可核对的 IPFS 标识"
+            | "此镜像未提供可直接下载的文件"
+            | "Z-Library 没有匹配版本"
+    )
+}
+
+fn reliability(info: &Value) -> u64 {
+    let attempts = info["attempts"].as_u64().unwrap_or(0);
+    let wins = info["successes"].as_u64().unwrap_or(0).min(attempts);
+    // Unknown mirrors start between working and failing ones.
+    wins.saturating_mul(10_000)
+        .checked_div(attempts)
+        .unwrap_or(5_000)
+}
+
 fn disable(entries: &mut Value) {
     for e in entries.as_array_mut().unwrap() {
         e["enabled"] = json!(false)
@@ -233,6 +261,7 @@ fn route(entry: &Value, md: &str, stamp: &str) -> Option<Value> {
         entry.clone()
     };
     x["_signature"] = json!(stamp);
+    x["_md5"] = json!(md);
     Some(x)
 }
 
@@ -243,7 +272,7 @@ struct State {
     signatures: HashMap<String, String>,
     health: Value,
     testing: HashSet<String>,
-    skipped: HashSet<String>,
+    skipped: HashMap<String, Option<String>>,
 }
 impl State {
     fn entries(&self) -> &[Value] {
@@ -302,21 +331,29 @@ impl State {
                 let mut m = json!({"id":id,"name":e["name"],"kind":kind,"url":e["url"],
                 "enabled":enabled(e),"testing":self.testing.contains(id),"coverage":count,
                 "paused":info["until"].as_u64().unwrap_or(0)>now()});
-                if self.skipped.contains(id) {
-                    m["skipped"] = json!(true);
-                }
                 for k in [
                     "signature",
                     "at",
                     "ms",
                     "bps",
                     "failures",
+                    "successes",
+                    "attempts",
+                    "missingFile",
                     "ok",
                     "reason",
                     "until",
                 ] {
                     if let Some(v) = info.get(k) {
                         m[k] = v.clone()
+                    }
+                }
+                if let Some(reason) = self.skipped.get(id) {
+                    if let Some(err) = reason {
+                        m["ok"] = json!(false);
+                        m["reason"] = json!(err);
+                    } else {
+                        m["skipped"] = json!(true);
                     }
                 }
                 m
@@ -356,11 +393,20 @@ impl Store {
         if !root.join("sources.json").try_exists()? {
             storage::save(&root.join("sources.json"), &config)?;
         }
-        let health = read(&root.join("health.json"))
+        let mut health = read(&root.join("health.json"))
             .ok()
             .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
+        // Older clients paused an entire mirror after file-specific failures.
+        // The old format cannot tell which file was absent.
+        for info in health.as_object_mut().unwrap().values_mut() {
+            if info.get("recent").is_none() && info["reason"].as_str().is_some_and(file_missing) {
+                info["missingFile"] = json!(true);
+                info["failures"] = json!(0);
+                info["until"] = json!(0);
+            }
+        }
         let mut state = State {
             config,
             revision: None,
@@ -368,7 +414,7 @@ impl Store {
             signatures: HashMap::new(),
             health,
             testing: HashSet::new(),
-            skipped: HashSet::new(),
+            skipped: HashMap::new(),
         };
         state.reload(&root);
         Ok(Self {
@@ -487,10 +533,30 @@ impl Store {
     // Selection and its explanation must use the same snapshot. A nonempty
     // configuration can have zero routes for this file, or only paused ones.
     pub fn select(&self, requested: &str, md5: &str) -> Result<(Vec<Value>, &'static str)> {
+        self.select_routes(requested, md5, false)
+    }
+
+    pub fn select_for_retry(
+        &self,
+        requested: &str,
+        md5: &str,
+    ) -> Result<(Vec<Value>, &'static str)> {
+        self.select_routes(requested, md5, true)
+    }
+
+    fn select_routes(
+        &self,
+        requested: &str,
+        md5: &str,
+        retry: bool,
+    ) -> Result<(Vec<Value>, &'static str)> {
         check(hex(md5, 32))?;
         let mut state = self.state.lock().unwrap();
         state.reload(&self.root);
+        // Never resume from an in-memory copy if the on-disk list was removed.
+        check(!retry || !state.warning)?;
         let time = now();
+        let file = hash(md5.as_bytes());
         let mut routes = Vec::new();
         let mut enabled_sources = false;
         let mut cooling = false;
@@ -503,17 +569,23 @@ impl Store {
             if let Some(r) = route(entry, md5, &state.signatures[id]) {
                 let info = state.status(id);
                 let until = info["until"].as_u64().unwrap_or(0);
-                if requested == "auto" && until > time {
+                if (requested == "auto" || retry)
+                    && info["missing"][&file]
+                        .as_u64()
+                        .is_some_and(|expiry| expiry > time)
+                {
+                    continue;
+                }
+                if requested == "auto" && !retry && until > time {
                     cooling = true;
                     continue;
                 }
-                // After cooldown, sample the failing lane before ordinary healthy mirrors.
                 let rank = (
+                    until > time,
+                    Reverse(reliability(info)),
+                    Reverse(info["bps"].as_u64().unwrap_or(0)),
                     entry.get("files").is_none(),
                     entry.get("gateway").is_some(),
-                    until == 0,
-                    info["failures"].as_u64().unwrap_or(0),
-                    Reverse(info["bps"].as_u64().unwrap_or(0)),
                 );
                 routes.push((rank, r))
             }
@@ -546,21 +618,53 @@ impl Store {
         }
         state.skipped.remove(id);
         let old = state.status(id);
+        let time = now();
+        let absent = !ok && file_missing(reason);
+        let mut missing = old["missing"].as_object().cloned().unwrap_or_default();
+        missing.retain(|_, expiry| expiry.as_u64().is_some_and(|t| t > time));
+        if let Some(md) = route["_md5"].as_str() {
+            let key = hash(md.as_bytes());
+            if absent {
+                missing.shift_remove(&key);
+                if missing.len() >= MAX_MISSING {
+                    let oldest = missing.keys().next().unwrap().clone();
+                    missing.shift_remove(&oldest);
+                }
+                missing.insert(key, json!(time + MISSING_TTL));
+            } else if ok {
+                missing.shift_remove(&key);
+            }
+        }
+        let mut recent = old["recent"].as_array().cloned().unwrap_or_default();
+        if !absent {
+            recent.push(json!(ok));
+            recent.drain(..recent.len().saturating_sub(SAMPLE_WINDOW));
+        }
+        let successes = recent.iter().filter(|result| **result == true).count();
         let fail = if ok {
             0
+        } else if absent {
+            old["failures"].as_u64().unwrap_or(0)
         } else {
             old["failures"].as_u64().unwrap_or(0).saturating_add(1)
+        };
+        let until = if absent {
+            old["until"].as_u64().unwrap_or(0)
+        } else if fail >= FAILURE_LIMIT {
+            time + COOLDOWN
+        } else {
+            0
         };
         let bps = if ok {
             (size as f64 / seconds.max(0.001)).round() as u64
         } else {
             old["bps"].as_u64().unwrap_or(0)
         };
-        let time = now();
         state.health[id] = json!({
             "signature":stamp,"ok":ok,"at":time,
             "ms":(seconds*1000.0).round() as u64,"bps":bps,"failures":fail,
-            "reason":reason,"until":if fail>=FAILURE_LIMIT{time+COOLDOWN}else{0}
+            "reason":reason,"until":until,"missing":missing,"missingFile":absent,
+            "attempts":recent.len(),"successes":successes,"recent":recent,
         });
         // Losing telemetry must not invalidate an otherwise verified download.
         let _ = storage::save(&self.root.join("health.json"), &state.health);
@@ -601,29 +705,20 @@ impl Store {
                     }
                     let stamp = current.signatures[id].clone();
                     drop(current);
-                    let start = Instant::now();
-                    let result = me.sample(&e, md.as_deref(), &stamp);
-                    let (ok, size, reason) = match result {
-                        Ok(Some(n)) => (true, n, String::new()),
-                        Ok(None) => {
-                            // No transfer was attempted. Do not penalize a source
-                            // for a catalog lacking a suitable speed-test sample.
-                            let mut current = me.state.lock().unwrap();
-                            if current.signatures.get(id) == Some(&stamp) {
-                                current.skipped.insert(id.to_owned());
-                            }
-                            current.testing.remove(id);
-                            continue;
+                    let sample = me.sample(&e, md.as_deref(), &stamp);
+                    if let Ok(Some((route, size))) = sample {
+                        me.measure(&route, size);
+                    } else {
+                        // No transfer was attempted. Keep local catalog errors
+                        // visible without counting them as mirror outages.
+                        let mut current = me.state.lock().unwrap();
+                        if current.signatures.get(id) == Some(&stamp) {
+                            current.skipped.insert(
+                                id.to_owned(),
+                                sample.err().map(|_| "书目数据无效".to_owned()),
+                            );
                         }
-                        Err(err) => (false, 0, err.to_string()),
-                    };
-                    me.observe(
-                        &json!({"id":id,"_signature":stamp}),
-                        ok,
-                        start.elapsed().as_secs_f64(),
-                        size,
-                        &reason,
-                    );
+                    }
                     me.state.lock().unwrap().testing.remove(id);
                 }
             });
@@ -634,7 +729,12 @@ impl Store {
         Ok(())
     }
 
-    fn sample(&self, entry: &Value, requested: Option<&str>, stamp: &str) -> Result<Option<u64>> {
+    fn sample(
+        &self,
+        entry: &Value,
+        requested: Option<&str>,
+        stamp: &str,
+    ) -> Result<Option<(Value, u64)>> {
         let db = ro(&self.home.join("catalog-local.sqlite"))?;
         let sample: Option<(String, u64)> = {
             let mut find=db.prepare("select md5, 大小 from files where md5=? and 大小 between 1 and 8388608 and coalesce(损坏,'')!='Y' and coalesce(下架,'') not in ('del','no')")?;
@@ -664,20 +764,26 @@ impl Store {
         if route["size"].as_u64().unwrap_or(0) > MAX_SAMPLE {
             return Ok(None);
         }
-        drop(db);
-        transfer::race(
-            vec![route],
-            &md,
+        Ok(Some((route, size)))
+    }
+
+    fn measure(&self, route: &Value, size: u64) {
+        let start = Instant::now();
+        let result = transfer::race(
+            vec![route.clone()],
+            route["_md5"].as_str().unwrap(),
             size,
             transfer::Limits {
                 parallel: 1,
-                timeout: 22,
+                timeout: PROBE_TIMEOUT,
             },
             Arc::new(AtomicBool::new(false)),
             Arc::new(|_| {}),
             None,
-        )?;
-        Ok(Some(size))
+        );
+        let ok = result.is_ok();
+        let reason = result.err().map(|e| e.to_string()).unwrap_or_default();
+        self.observe(route, ok, start.elapsed().as_secs_f64(), size, &reason);
     }
 }
 
@@ -813,6 +919,121 @@ mod tests {
         assert_eq!(Store::new(temp.path())?.sources("auto", MD)?.len(), 2);
         assert!(check_url("HtTp://mirror.example.org/{md5}", true).is_err());
         assert!(check_url("HTTPS://user:pw@mirror.example.org/{md5}", true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_file_does_not_pause_other_files_or_distort_health() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::new(temp.path())?;
+        edit(&store, json!({"action":"add","url":TEMPLATE}))?;
+        let route = store.sources("auto", MD)?.pop().unwrap();
+        let id = route["id"].as_str().unwrap();
+        let other = "b".repeat(32);
+        store.observe(&route, true, 0.25, 100, "");
+        for reason in [
+            "镜像返回 HTTP 404",
+            "镜像返回 HTTP 410",
+            "该文件没有可核对的 IPFS 标识",
+            "此镜像未提供可直接下载的文件",
+        ] {
+            store.observe(&route, false, 0.1, 0, reason);
+        }
+        let store = Store::new(temp.path())?;
+        let info = &store.dispatch(&json!({}))?["mirrors"][0];
+        assert_eq!(info["missingFile"], true);
+        assert_eq!(info["attempts"], 1);
+        assert_eq!(info["successes"], 1);
+        assert_eq!(info["failures"], 0);
+        assert_eq!(info["bps"], 400);
+        assert_eq!(info["paused"], false);
+        assert!(store.sources("auto", MD)?.is_empty());
+        assert!(store.select_for_retry(id, MD)?.0.is_empty());
+        assert_eq!(store.sources("auto", &other)?.len(), 1);
+        assert_eq!(store.sources(id, MD)?.len(), 1);
+        assert!(!fs::read_to_string(store.root.join("health.json"))?.contains(MD));
+        store.observe(&route, true, 0.5, 100, "");
+        assert_eq!(store.sources("auto", MD)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn verified_success_rate_then_speed_can_promote_a_gateway() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::new(temp.path())?;
+        edit(
+            &store,
+            json!({"action":"import","config":{"schema":1,"sources":[
+                {"id":"direct","name":"Direct","url":TEMPLATE},
+                {"id":"gw","name":"IPFS","url":TEMPLATE,"gateway":"gw.example.org"}
+            ]}}),
+        )?;
+        for id in ["direct", "gw"] {
+            edit(&store, json!({"action":"toggle","id":id}))?;
+        }
+        let routes = store.sources("auto", MD)?;
+        store.observe(&routes[0], true, 0.1, 100, "");
+        store.observe(&routes[1], true, 0.5, 100, "");
+        assert_eq!(store.sources("auto", MD)?[0]["id"], "direct");
+        store.observe(&routes[0], false, 0.1, 0, "镜像返回 HTTP 504");
+        store.observe(&routes[0], true, 0.1, 100, "");
+        assert_eq!(store.sources("auto", MD)?[0]["id"], "gw");
+        for _ in 0..SAMPLE_WINDOW {
+            store.observe(&routes[0], true, 0.1, 100, "");
+        }
+        assert_eq!(store.sources("auto", MD)?[0]["id"], "direct");
+        let info = &store.dispatch(&json!({}))?["mirrors"][0];
+        assert_eq!(info["successes"], SAMPLE_WINDOW);
+        assert_eq!(info["attempts"], SAMPLE_WINDOW);
+        Ok(())
+    }
+
+    #[test]
+    fn delayed_retry_reloads_permissions_and_keeps_a_real_outage_paused() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::new(temp.path())?;
+        edit(&store, json!({"action":"add","url":TEMPLATE}))?;
+        let route = store.sources("auto", MD)?.pop().unwrap();
+        let id = route["id"].as_str().unwrap();
+        for _ in 0..3 {
+            store.observe(&route, false, 60.0, 0, "镜像返回 HTTP 504");
+        }
+        let other = "b".repeat(32);
+        assert!(store.sources("auto", &other)?.is_empty());
+        assert_eq!(store.select_for_retry("auto", &other)?.0.len(), 1);
+        store.observe(&route, false, 0.1, 0, "镜像返回 HTTP 404");
+        assert!(store.sources("auto", &other)?.is_empty());
+        assert!(store.select_for_retry("auto", MD)?.0.is_empty());
+        let second = Store::new(temp.path())?;
+        edit(&second, json!({"action":"toggle","id":id}))?;
+        assert!(store.select_for_retry("auto", &other)?.0.is_empty());
+        fs::write(store.root.join("sources.json"), b"broken")?;
+        assert!(store.select_for_retry(id, &other).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_file_miss_releases_only_the_misclassified_cooldown() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::new(temp.path())?;
+        for url in [TEMPLATE, "https://other.example.org/{md5}"] {
+            edit(&store, json!({"action":"add","url":url}))?;
+        }
+        let routes = store.sources("auto", MD)?;
+        let mut legacy = json!({});
+        for (route, status) in routes.iter().zip([404, 504]) {
+            legacy[route["id"].as_str().unwrap()] = json!({
+                "signature":route["_signature"],"failures":3,"until":now()+COOLDOWN,
+                "ok":false,"reason":format!("镜像返回 HTTP {status}"),"bps":123
+            });
+        }
+        storage::save(&store.root.join("health.json"), &legacy)?;
+        let reopened = Store::new(temp.path())?;
+        assert_eq!(reopened.sources("auto", MD)?, routes[..1]);
+        let info = &reopened.dispatch(&json!({}))?["mirrors"];
+        assert_eq!(info[0]["bps"], 123);
+        assert_eq!(info[0]["missingFile"], true);
+        assert_eq!(info[1]["paused"], true);
         Ok(())
     }
 

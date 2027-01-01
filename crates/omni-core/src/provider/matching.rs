@@ -220,13 +220,15 @@ impl Target {
         }
         let mut items: Vec<Value> = hits.into_iter().map(|(_, hit)| hit).collect();
         items.sort_by_key(|h| (std::cmp::Reverse(h["rank"].as_u64()), h["eligible"] != true));
-        // Decide before truncating. An exact hash alone is not consent to use quota.
+        // Decide before truncating. A unique bibliographic match may still be
+        // another edition. Only the requested digest AND size allow auto-claim.
         let mut eligible = items
             .iter()
             .enumerate()
             .filter(|(_, h)| h["eligible"] == true);
         let auto = eligible
             .next()
+            .filter(|(_, h)| h["rank"] == 2)
             .map(|(i, _)| i)
             .filter(|_| complete && eligible.next().is_none());
         items.truncate(30);
@@ -273,6 +275,35 @@ mod tests {
         assert_eq!(auto, None);
         hit["hash"] = json!("../");
         assert!(page(vec![hit], 1)?.0.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn other_files_with_the_same_metadata_always_need_review() -> Result<()> {
+        let (db, hit) = fixture()?;
+        let target = Target::read(&db, &Value::Null, Edition::File(&"a".repeat(32)))?;
+        for (key, value) in [
+            ("filesize", json!(7)),
+            ("md5", json!("b".repeat(32))),
+            ("md5", Value::Null),
+        ] {
+            let mut other = hit.clone();
+            other[key] = value;
+            other["sha256"] = json!("b".repeat(64));
+            let (items, auto) =
+                target.search(|_| Ok(json!({"books":[other],"pagination":{"total_pages":1}})))?;
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["rank"], 1);
+            assert_eq!(auto, None);
+        }
+        let mut other = hit.clone();
+        other["id"] = json!(2);
+        other["md5"] = json!("b".repeat(32));
+        let (items, auto) = target
+            .search(|_| Ok(json!({"books":[hit,other,hit],"pagination":{"total_pages":1}})))?;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["rank"], 2);
+        assert_eq!(auto, None);
         Ok(())
     }
 

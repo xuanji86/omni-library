@@ -24,6 +24,15 @@ const RELOGIN: &str = "请重新登录 Z-Library";
 const EXPIRED: &str = "候选已过期，请重新搜索";
 const TTL: Duration = Duration::from_secs(900);
 
+pub type Prepare = Box<dyn FnOnce(Stop) -> Result<Prepared> + Send>;
+pub type ChargeGate = Box<dyn FnOnce() -> Result<()> + Send>;
+type PreparedRun = Box<dyn FnOnce(Stop, Progress, u64, ChargeGate) -> Result<Outcome> + Send>;
+
+pub struct Prepared {
+    pub metered: bool,
+    pub run: PreparedRun,
+}
+
 fn text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -106,6 +115,13 @@ impl State {
         self.quota = quota;
     }
 
+    fn update_quota(&mut self, generation: u64, result: Result<Value>) -> Result<Value> {
+        require(self.generation == generation, EXPIRED)?;
+        // A failed refresh invalidates the last balance, not the session.
+        self.quota = result.as_ref().ok().cloned().unwrap_or(Value::Null);
+        result
+    }
+
     fn publish(&mut self, generation: u64, items: &mut [Value], now: Instant) -> Result<()> {
         require(self.generation == generation, EXPIRED)?;
         self.tickets.retain(|_, (expiry, _)| *expiry > now);
@@ -134,6 +150,7 @@ impl Shared {
 }
 
 struct Claim {
+    access: Option<crate::downloads::Access>,
     shared: Arc<Shared>,
     session: Arc<Session>,
     generation: u64,
@@ -143,6 +160,7 @@ struct Claim {
 impl Claim {
     fn new(shared: &Arc<Shared>, state: &State, automatic: bool) -> Option<Self> {
         Some(Self {
+            access: None,
             shared: shared.clone(),
             session: state.session.clone()?,
             generation: state.generation,
@@ -150,68 +168,118 @@ impl Claim {
         })
     }
 
-    fn check(&self, stop: &Stop) -> Result<u64> {
-        require(!stop.load(Ordering::Acquire), "已取消")?;
+    fn checked_state(&self, stop: &Stop, fallback: Option<u64>) -> Result<MutexGuard<'_, State>> {
         let state = self.shared.state();
+        require(!stop.load(Ordering::Acquire), "已取消")?;
         require(state.generation == self.generation, EXPIRED)?;
-        Ok(state.fallback_generation)
+        require(
+            fallback.is_none_or(|generation| generation == state.fallback_generation),
+            "请先启用备用来源",
+        )?;
+        Ok(state)
+    }
+
+    fn check(&self, stop: &Stop) -> Result<()> {
+        self.checked_state(stop, None).map(drop)
     }
 
     // Switching fallback off and on must not revive a queued automatic claim.
     // Manual tickets and transfers already billed remain independent of it.
     fn authorize(&self, stop: &Stop) -> Result<()> {
-        let current = self.check(stop)?;
-        require(
-            self.fallback_generation
-                .is_none_or(|generation| generation == current),
-            "请先启用备用来源",
-        )
+        if let Some(check) = &self.access {
+            check()?;
+        }
+        self.checked_state(stop, self.fallback_generation).map(drop)
+    }
+
+    // A speculative search can lose to a mirror. Do not issue tickets or
+    // check quota until the queue consumes this result after the race.
+    fn defer(
+        self,
+        search_stop: Stop,
+        mut items: Vec<Value>,
+        auto: Option<usize>,
+        searched: Instant,
+    ) -> Result<Prepared> {
+        self.authorize(&search_stop)?;
+        require(!items.is_empty(), "Z-Library 没有匹配版本")?;
+        let expiry = searched + TTL;
+        Ok(Prepared {
+            metered: auto.is_some(),
+            run: Box::new(move |stop, report, timeout, charge_gate| {
+                require(!search_stop.load(Ordering::Acquire), "已取消")?;
+                require(Instant::now() < expiry, EXPIRED)?;
+                if let Some(i) = auto {
+                    self.authorize(&stop)?;
+                    return self.obtain(
+                        items.swap_remove(i),
+                        expiry,
+                        stop,
+                        report,
+                        timeout,
+                        charge_gate,
+                    );
+                }
+                self.checked_state(&stop, self.fallback_generation)?
+                    .publish(self.generation, &mut items, Instant::now())?;
+                Ok(Outcome::Review(items))
+            }),
+        })
     }
 
     fn obtain(
         &self,
         hit: Value,
         expiry: Instant,
-        started: Instant,
         stop: Stop,
         report: Progress,
         timeout: u64,
+        charge_gate: ChargeGate,
     ) -> Result<Outcome> {
-        let _gate = self.shared.gate.lock().map_err(|_| RELOGIN)?;
-        self.authorize(&stop)?;
-        require(Instant::now() < expiry, EXPIRED)?;
-        let quota = wire::profile(&self.session)?;
-        {
-            let mut state = self.shared.state();
-            require(state.generation == self.generation, EXPIRED)?;
-            state.quota = quota.clone();
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(timeout);
+        if self.fallback_generation.is_some() {
+            report(wire::progress(hit["size"].as_u64().ok_or(INVALID)?, 0, 0.0));
         }
+        let _gate = self.shared.gate.lock().map_err(|_| RELOGIN)?;
+        // Waiting for the quota lock, profile or DNS may use up the remaining
+        // job budget. Recheck just before the potentially billable request.
+        let verify = || {
+            self.authorize(&stop)?;
+            require(Instant::now() < expiry, EXPIRED)?;
+            require(Instant::now() < deadline, "下载超时，请重试")
+        };
+        verify()?;
+        let quota = wire::profile(&self.session, Some(deadline));
+        let quota = self.shared.state().update_quota(self.generation, quota)?;
         check_quota(&quota)?;
-        self.authorize(&stop)?;
-        require(Instant::now() < expiry, EXPIRED)?;
+        verify()?;
+        let mut submitted = false;
         let result = wire::claim(
             &self.session,
             &hit,
             &|| self.check(&stop).is_err(),
             &report,
-            timeout,
+            deadline,
             || {
-                self.authorize(&stop)?;
-                require(Instant::now() < expiry, EXPIRED)
+                // DNS and request construction must succeed before retiring
+                // mirror retries. A durable write can itself race cancellation.
+                verify()?;
+                charge_gate()?;
+                verify()?;
+                submitted = true;
+                Ok(())
             },
         );
         // Resolving the link may have spent quota even on network or verification
         // failure. Never restore an obsolete session after logout or a host change.
-        if self.shared.state().generation == self.generation {
+        if submitted && self.shared.state().generation == self.generation {
             let refreshed = if stop.load(Ordering::Acquire) {
-                Value::Null
+                Ok(Value::Null)
             } else {
-                wire::profile(&self.session).unwrap_or(Value::Null)
+                wire::profile(&self.session, Some(deadline))
             };
-            let mut state = self.shared.state();
-            if state.generation == self.generation {
-                state.quota = refreshed;
-            }
+            let _ = self.shared.state().update_quota(self.generation, refreshed);
         }
         let file = result?;
         self.check(&stop)?;
@@ -355,7 +423,7 @@ impl Provider {
             Session::login(host, args)?
         };
         session.validate(host)?;
-        let quota = wire::profile(&session)?;
+        let quota = wire::profile(&session, None)?;
         let session = Arc::new(session);
         self.shared.state().replace(Some(session.clone()), quota);
         #[cfg(target_os = "macos")]
@@ -395,9 +463,12 @@ impl Provider {
             "login" | "restore" => self.authenticate(host, args, action == "restore"),
             "profile" => {
                 let _gate = self.shared.gate.lock().map_err(|_| RELOGIN)?;
-                let session = self.shared.state().session.clone().ok_or(LOGIN)?;
-                let quota = wire::profile(&session)?;
-                self.shared.state().quota = quota;
+                let (session, generation) = {
+                    let state = self.shared.state();
+                    (state.session.clone().ok_or(LOGIN)?, state.generation)
+                };
+                let quota = wire::profile(&session, None);
+                self.shared.state().update_quota(generation, quota)?;
                 Ok(self.status())
             }
             "search" => {
@@ -434,55 +505,58 @@ impl Provider {
         }
     }
 
-    pub fn fallback(&self, md5: &str) -> Option<Fallback> {
+    pub fn prepare_fallback(
+        &self,
+        md5: &str,
+        access: Option<crate::downloads::Access>,
+    ) -> Option<Prepare> {
         if self.config["enabled"] != true || self.config["fallback"] != true {
             return None;
         }
-        let claim = Claim::new(&self.shared, &self.shared.state(), true)?;
+        let mut claim = Claim::new(&self.shared, &self.shared.state(), true)?;
+        claim.access = access;
         let target = self.target(Edition::File(md5));
-        Some(Box::new(move |stop, report, timeout| {
-            let started = Instant::now();
+        Some(Box::new(move |stop| {
             claim.authorize(&stop)?;
             let target = target?;
-            report(wire::progress(target.size.ok_or(INVALID)?, 0, 0.0));
-            let (mut items, auto) = target.search(|form| {
+            let (items, auto) = target.search(|form| {
                 claim.authorize(&stop)?;
                 wire::checked_api(
                     &claim.session.host,
                     "book/search",
                     Some(form),
                     Some(&claim.session),
+                    None,
                     || claim.authorize(&stop),
                 )
             })?;
-            claim.authorize(&stop)?;
-            let now = Instant::now();
-            if let Some(i) = auto {
-                return claim.obtain(
-                    items.swap_remove(i),
-                    now + TTL,
-                    started,
-                    stop,
-                    report,
-                    timeout,
-                );
-            }
-            require(!items.is_empty(), "Z-Library 没有匹配版本")?;
-            claim
-                .shared
-                .state()
-                .publish(claim.generation, &mut items, now)?;
-            Ok(Outcome::Review(items))
+            claim.defer(stop, items, auto, Instant::now())
         }))
     }
 
-    pub fn manual(&self, ticket: &str) -> Result<Fallback> {
+    #[cfg(test)]
+    pub fn fallback(&self, md5: &str) -> Option<Fallback> {
+        let prepare = self.prepare_fallback(md5, None)?;
+        Some(Box::new(move |stop, report, timeout| {
+            (prepare(stop.clone())?.run)(stop, report, timeout, Box::new(|| Ok(())))
+        }))
+    }
+
+    fn manual(&self, ticket: &str) -> Result<Fallback> {
+        self.manual_with_access(ticket, None)
+    }
+    pub fn manual_with_access(
+        &self,
+        ticket: &str,
+        access: Option<crate::downloads::Access>,
+    ) -> Result<Fallback> {
         let mut state = self.shared.state();
         let (expiry, hit) = state.tickets.remove(ticket).ok_or(EXPIRED)?;
         require(expiry > Instant::now(), EXPIRED)?;
-        let claim = Claim::new(&self.shared, &state, false).ok_or(LOGIN)?;
+        let mut claim = Claim::new(&self.shared, &state, false).ok_or(LOGIN)?;
+        claim.access = access;
         Ok(Box::new(move |stop, report, timeout| {
-            claim.obtain(hit, expiry, Instant::now(), stop, report, timeout)
+            claim.obtain(hit, expiry, stop, report, timeout, Box::new(|| Ok(())))
         }))
     }
 }
@@ -518,6 +592,62 @@ mod tests {
     }
 
     #[test]
+    fn relock_revokes_queued_manual_claim_and_speculative_search() -> Result<()> {
+        let tmp = crate::test_home()?;
+        let mut account = provider(tmp.path());
+        account.config["fallback"] = json!(true);
+        account
+            .shared
+            .state()
+            .replace(Some(session()), json!({"used":0,"limit":10}));
+        let locked: crate::downloads::Access = Arc::new(|| Err("媒体库已重新锁定".into()));
+        let manual = account.manual_with_access(&issue(&account)?, Some(locked.clone()))?;
+        let e = manual(Arc::default(), Arc::new(|_| {}), 180).unwrap_err();
+        assert_eq!(e.to_string(), "媒体库已重新锁定");
+        let search = account.prepare_fallback("unused", Some(locked)).unwrap();
+        assert_eq!(
+            search(Arc::default()).err().unwrap().to_string(),
+            "媒体库已重新锁定"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_refresh_forgets_only_the_current_balance() -> Result<()> {
+        let tmp = crate::test_home()?;
+        let mut account = provider(tmp.path());
+        let current = session();
+        account
+            .shared
+            .state()
+            .replace(Some(current.clone()), json!({"used":0,"limit":10}));
+        let generation = account.shared.state().generation;
+        let ticket = issue(&account)?;
+        // The single-label fixture host is rejected locally before DNS.
+        let err = account.dispatch(&json!({"action":"profile"})).unwrap_err();
+        assert_eq!(err.to_string(), "连接来源失败");
+        let status = account.dispatch(&json!({}))?;
+        assert_eq!(status["connected"], true);
+        assert!(status.get("limit").is_none() && status.get("used").is_none());
+        assert!(account.manual(&ticket).is_ok());
+
+        let fresh = json!({"used":2,"limit":10});
+        account
+            .shared
+            .state()
+            .update_quota(generation, Ok(fresh.clone()))?;
+        assert_eq!(account.status()["used"], 2);
+        account.shared.state().replace(Some(current), fresh);
+        let stale = account
+            .shared
+            .state()
+            .update_quota(generation, Err("stale".into()));
+        assert_eq!(stale.unwrap_err().to_string(), EXPIRED);
+        assert_eq!(account.status()["used"], 2);
+        Ok(())
+    }
+
+    #[test]
     fn login_requires_the_displayed_host_before_credentials() -> Result<()> {
         let tmp = crate::test_home()?;
         let mut account = provider(tmp.path());
@@ -536,6 +666,83 @@ mod tests {
             account.dispatch(&current).unwrap_err().to_string(),
             "缺少账号或密码"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn prepared_fallback_issues_nothing_until_consumed() -> Result<()> {
+        let tmp = crate::test_home()?;
+        let account = provider(tmp.path());
+        let quota = json!({"used":0,"limit":1});
+        account
+            .shared
+            .state()
+            .replace(Some(session()), quota.clone());
+        let prepare = |stop, auto, searched| {
+            let claim = Claim::new(&account.shared, &account.shared.state(), true).unwrap();
+            claim.defer(
+                stop,
+                vec![json!({"title":"Example","size":6})],
+                auto,
+                searched,
+            )
+        };
+        let stop = Stop::default();
+        let exact = prepare(stop.clone(), Some(0), Instant::now())?;
+        assert!(exact.metered);
+        drop(exact);
+        let no_charge = || -> ChargeGate { Box::new(|| panic!("unexpected charge gate")) };
+        let over_budget = prepare(stop.clone(), Some(0), Instant::now())?;
+        let err = (over_budget.run)(stop.clone(), Arc::new(|_| {}), 0, no_charge()).unwrap_err();
+        assert_eq!(err.to_string(), "下载超时，请重试");
+        let review = prepare(stop.clone(), None, Instant::now())?;
+        assert!(!review.metered);
+        assert_eq!(account.shared.state().quota, quota);
+        assert!(account.shared.state().tickets.is_empty());
+        let run = |prepared: Prepared, stop: Stop| {
+            (prepared.run)(
+                stop,
+                Arc::new(|_| panic!("unexpected transfer")),
+                60,
+                no_charge(),
+            )
+        };
+        let Outcome::Review(items) = run(review, stop.clone())? else {
+            panic!("different file must wait for review")
+        };
+        let ticket = items[0]["ticket"].as_str().unwrap();
+        assert!(account.manual(ticket).is_ok());
+        assert!(account.manual(ticket).is_err());
+
+        for auto in [Some(0), None] {
+            let stale = prepare(stop.clone(), auto, Instant::now() - TTL)?;
+            assert_eq!(run(stale, stop.clone()).unwrap_err().to_string(), EXPIRED);
+            let cancelled = Stop::default();
+            let late = prepare(cancelled.clone(), auto, Instant::now())?;
+            cancelled.store(true, Ordering::Release);
+            assert_eq!(run(late, stop.clone()).unwrap_err().to_string(), "已取消");
+            assert!(prepare(cancelled, auto, Instant::now()).is_err());
+            let revoked = prepare(stop.clone(), auto, Instant::now())?;
+            account.shared.state().fallback_generation += 1;
+            assert_eq!(
+                run(revoked, stop.clone()).unwrap_err().to_string(),
+                "请先启用备用来源"
+            );
+            let signed_out = prepare(stop.clone(), auto, Instant::now())?;
+            account.shared.state().invalidate();
+            assert_eq!(
+                run(signed_out, stop.clone()).unwrap_err().to_string(),
+                EXPIRED
+            );
+        }
+        assert!(account.shared.state().tickets.is_empty());
+        assert_eq!(account.shared.state().quota, quota);
+
+        // This fixture's single-label host fails before DNS during profile
+        // lookup. No charge request or durable retry transition is allowed.
+        let no_profile = prepare(stop.clone(), Some(0), Instant::now())?;
+        let err = (no_profile.run)(stop, Arc::new(|_| {}), 60, no_charge()).unwrap_err();
+        assert_eq!(err.to_string(), "连接来源失败");
         Ok(())
     }
 

@@ -14,6 +14,7 @@ import {
 import { useLibrary, confirm, open, save, size } from './api'
 import type { PanelProps, Settings } from './api'
 import type { Hit } from './DownloadsQueue'
+import { downloadMessage } from './DownloadsQueue'
 
 type Mirror = {
   id: string
@@ -31,6 +32,9 @@ type Mirror = {
   bps?: number
   reason?: string
   until?: number
+  successes?: number
+  attempts?: number
+  missingFile?: boolean
 }
 type Sources = { mirrors: Mirror[]; revision: string; warning?: string }
 type Account = {
@@ -48,6 +52,7 @@ export interface SearchTarget {
   title: string
   wid: number
   code: string
+  format?: string
   candidates?: Hit[]
   previous?: string
 }
@@ -59,7 +64,8 @@ function testStatus(m: Mirror, t: ReturnType<typeof translator>) {
   if (m.paused && m.until) return t('暂停至') + ' ' + new Date(m.until * 1000).toLocaleTimeString()
   if (m.skipped || ['目录中没有适合测速的小文件', '样本压缩包过大，跳过测速'].includes(m.reason || ''))
     return t('无合适样本，已跳过测速')
-  if (m.ok === false) return t(m.reason || '测速失败')
+  if (m.missingFile) return t('未找到该文件')
+  if (m.ok === false) return downloadMessage(m.reason || '测速失败', t)
   if (m.bps && m.ms !== undefined) return size(m.bps) + '/s · ' + (m.ms / 1000).toFixed(1) + ' ' + t('秒')
   return t('未测速')
 }
@@ -127,7 +133,10 @@ export function SourceSettings({
         return
       if (
         action === 'reset' &&
-        !(await confirm(t('清空全部镜像？默认媒体库没有下载来源。'), { title: t('清空镜像'), kind: 'warning' }))
+        !(await confirm(t('清空全部镜像？默认媒体库没有下载来源。'), {
+          title: t('清空镜像'),
+          kind: 'warning',
+        }))
       )
         return
       if (
@@ -298,7 +307,8 @@ export function SourceSettings({
           </button>
         </div>
         <p>
-          {t('镜像更改即时生效。下载时会向来源发送文件标识。连续失败三次后自动模式暂停使用该来源 30 分钟。')}
+          {t('镜像更改即时生效。下载时会向来源发送文件标识。连续失败三次后自动模式暂停使用该来源 30 分钟。')}{' '}
+          {t('成功率统计最近 32 次下载和测速，不计缺失的文件。')}
         </p>
         <div className="dl-mirrors">
           {list?.mirrors.map((m) => (
@@ -315,8 +325,14 @@ export function SourceSettings({
                   {m.coverage ? m.coverage + ' ' + t('个指定文件') : m.url}
                 </small>
               </div>
-              <small className="dl-test" title={m.reason ? t(m.reason) : undefined}>
+              <small className="dl-test" title={m.reason ? downloadMessage(m.reason, t) : undefined}>
                 {testStatus(m, t)}
+                {!!m.attempts && m.successes != null && (
+                  <>
+                    <br />
+                    {t('成功率')} {Math.round((m.successes / m.attempts) * 100)}% ({m.successes}/{m.attempts})
+                  </>
+                )}
                 {m.at ? <br /> : null}
                 {m.at ? new Date(m.at * 1000).toLocaleString() : ''}
               </small>
@@ -423,7 +439,10 @@ export function ProviderPanel({ t, query, format, onDownload, close, onState }: 
   const quota =
     account?.limit != null && account.used != null
       ? t('今日剩余') + ' ' + Math.max(0, account.limit - account.used) + ' / ' + account.limit
-      : t('配额未知')
+      : null
+  function clearQuota() {
+    setAccount((current) => current && { ...current, used: undefined, limit: undefined })
+  }
   async function run(action: string) {
     setApplied(false)
     warn('')
@@ -459,6 +478,7 @@ export function ProviderPanel({ t, query, format, onDownload, close, onState }: 
         results(undefined)
       }
     } catch (e) {
+      if (action === 'profile') clearQuota()
       warn(String(e))
     } finally {
       lock(false)
@@ -491,6 +511,7 @@ export function ProviderPanel({ t, query, format, onDownload, close, onState }: 
           '/s',
       )
     } catch (e) {
+      clearQuota()
       warn(String(e))
     } finally {
       lock(false)
@@ -586,8 +607,8 @@ export function ProviderPanel({ t, query, format, onDownload, close, onState }: 
               <b className="grow">{account.host}</b>
               {account.connected ? (
                 <>
-                  <CircleCheck />
-                  <span>{quota}</span>
+                  {quota && <CircleCheck />}
+                  <span>{quota ?? t('配额未知')}</span>
                   <button onClick={() => run('profile')}>{t('刷新配额')}</button>
                   <button onClick={() => run('logout')}>{t('退出并清除会话')}</button>
                 </>

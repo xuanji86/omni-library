@@ -978,6 +978,130 @@ try {
   await click('应用来源配置')
   await dialog.getByLabel('密码', { exact: true }).waitFor()
   await snap('z-library-login')
+  // Replay a signed-in session and a failed refresh without sending credentials to a provider.
+  await dialog.getByRole('button', { name: '首页', exact: true }).click()
+  const unavailable = 'Z-Library 服务暂时不可用（HTTP 502），请稍后重试'
+  await p.evaluate((message) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke
+    const account = { host: 'account.example.org', enabled: true, fallback: true, connected: true, limit: 10 }
+    let attempts = 0
+    window.__TAURI_INTERNALS__.invoke = async (cmd, payload) => {
+      if (cmd !== 'library' || payload.op !== 'provider') return invoke(cmd, payload)
+      const action = payload.args.action ?? 'status'
+      if (action === 'status') return { ...account, used: 0 }
+      if (action !== 'profile') throw Error('Unexpected provider action ' + action)
+      if (++attempts === 1) throw message
+      return { ...account, used: 2 }
+    }
+  }, unavailable)
+  await click('Z-Library')
+  await dialog.getByText('今日剩余 10 / 10').waitFor()
+  const checkmark = dialog.locator('.dl-heading .lucide-circle-check')
+  await click('刷新配额')
+  await dialog.getByText('配额未知').waitFor()
+  assert.equal(await dialog.getByRole('alert').innerText(), unavailable)
+  assert.equal(await dialog.getByText(/今日剩余/).count(), 0)
+  assert.equal(await checkmark.count(), 0)
+  assert(await btn('退出并清除会话').isEnabled())
+  await snap('z-library-unavailable')
+  await click('刷新配额')
+  await dialog.getByText('今日剩余 8 / 10').waitFor()
+  assert.equal(await checkmark.count(), 1)
+  assert.equal(await dialog.getByRole('alert').count(), 0)
+  await click('完成')
+  await hidden()
+  await p.reload()
+  // Replay an interrupted queue with no download, login or network access.
+  await p.evaluate(() => {
+    const invoke = window.__TAURI_INTERNALS__.invoke
+    const id = 'a'.repeat(32)
+    const actions = (window.queueActions = [])
+    const job = {
+      id,
+      title: 'Stone Roads',
+      created: Date.now(),
+      workID: 1,
+      editionCode: 'eng',
+      file: { md5: 'd'.repeat(32), 格式: 'epub', 大小: 320000 },
+    }
+    const failure = {
+      error: '镜像返回 HTTP 504',
+      failures: [
+        { name: 'Example A', reason: '镜像返回 HTTP 504' },
+        { name: 'Example B', reason: '镜像返回 HTTP 404' },
+      ],
+    }
+    let status = {
+      ...failure,
+      state: 'retrying',
+      retry: 1,
+      retryAt: Date.now() / 1000 + 120,
+      fallbackStatus: '仅重试普通镜像，不消耗账号配额',
+    }
+    const warning = '备用来源可能已扣除配额，请先核对后再试'
+    window.__TAURI_INTERNALS__.invoke = async (cmd, payload) => {
+      if (cmd !== 'library') return invoke(cmd, payload)
+      const { op, args } = payload
+      if (op === 'history')
+        return args.items
+          ? {}
+          : [
+              { ...job, status },
+              { ...job, id: 'b'.repeat(32), status: { ...failure, state: 'failed' } },
+              {
+                ...job,
+                id: 'c'.repeat(32),
+                title: 'Ocean Notes',
+                file: { ...job.file, md5: 'e'.repeat(32) },
+                status: { state: 'failed', error: '连接来源失败', fallbackStatus: warning },
+              },
+            ]
+      if (op === 'enqueue') {
+        actions.push(['retry', args.md5, args.mirrorsOnly, 'ticket' in args])
+        throw '镜像连接失败或超时'
+      }
+      if (op === 'jobs') {
+        if (args.retryNow || args.cancel) {
+          actions.push([args.retryNow ? 'wake' : 'cancel', ...args.tokens])
+          status = { state: args.retryNow ? 'running' : 'cancelled' }
+        }
+        return { jobs: { [id]: status } }
+      }
+      if (op === 'provider' && !args.action)
+        return { host: 'account.example.org', enabled: true, connected: false }
+      return invoke(cmd, payload)
+    }
+  })
+  await click('本机媒体库')
+  await click('电子书')
+  await click('下载中心')
+  await dialog.getByText(/第 1\/3 次重试/).waitFor()
+  await dialog
+    .getByText(/来源失败详情/)
+    .first()
+    .click()
+  await dialog.getByText('镜像返回 HTTP 404', { exact: true }).first().waitFor()
+  await snap('download-retry')
+  await click('重试')
+  await p.getByText('此文件已在下载队列中。').waitFor()
+  await click('立即重试')
+  await dialog.getByText('正在下载并校验').waitFor()
+  await click('取消下载')
+  await dialog.getByText('已取消').waitFor()
+  await dialog.getByText('备用来源可能已扣除配额，请先核对后再试').waitFor()
+  await click('仅重试普通镜像')
+  await dialog.getByText('镜像连接失败或超时', { exact: true }).waitFor()
+  assert.deepEqual(await p.evaluate(() => window.queueActions), [
+    ['wake', 'a'.repeat(32)],
+    ['cancel', 'a'.repeat(32)],
+    ['retry', 'e'.repeat(32), true, false],
+  ])
+  await dialog
+    .locator('section')
+    .filter({ hasText: 'Stone Roads' })
+    .getByRole('button', { name: '在 Z-Library 查找版本' })
+    .click()
+  await dialog.getByText('Stone Roads', { exact: true }).waitFor()
   await click('完成')
   await hidden()
   await p.reload()

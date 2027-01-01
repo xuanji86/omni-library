@@ -19,7 +19,7 @@ fn complete(data: &[u8]) -> Result<Outcome> {
     })
 }
 
-fn finished(queue: &Queue, id: &str) -> Result<Value> {
+pub(super) fn finished(queue: &Queue, id: &str) -> Result<Value> {
     let guard = queue.pool.lock().unwrap();
     let (pool, elapsed) = queue
         .wake

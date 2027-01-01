@@ -324,7 +324,12 @@ impl Scan {
             let dest = temp.join(random_id()?);
             let db = backup(&p, &dest)?;
             if name == "library.sqlite" {
-                db.execute_batch("DELETE FROM ready;DELETE FROM ready_hash;VACUUM;")?;
+                // Only this device owns its pending jobs and resume files.
+                // Strip the plans from the copy before another Mac can replay them.
+                db.execute_batch(
+                    "DELETE FROM ready; DELETE FROM ready_hash;
+                     DROP TABLE IF EXISTS download_pending; VACUUM;",
+                )?;
                 record(&db, "shelf", id, &mut self.data.records)?;
             } else {
                 for t in ["local_works", "editions", "overrides"] {
@@ -599,4 +604,67 @@ pub(super) fn visible(home: &Path, c: &mut Catalog, unlocked: bool) -> Result<bo
         }
     });
     Ok(!hidden.is_empty())
+}
+
+#[cfg(test)]
+#[test]
+fn pairing_excludes_device_downloads_and_preserves_the_source() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let rt = Runtime::new(root.join("source"), root.join("unused"))?;
+    // Only queue access initializes transfer tables. Opening settings does not.
+    rt.request("jobs", json!({"tokens":[random_id()?]}))?;
+    let source = Connection::open(rt.home.join("library.sqlite"))?;
+    source.execute_batch(
+        "INSERT INTO shelf VALUES ('favorite','1','true');
+         INSERT INTO ready(token) VALUES ('local-pickup');
+         INSERT INTO ready_hash VALUES ('local-pickup','local-hash');",
+    )?;
+    let serial = random_id()?;
+    source.execute(
+        "INSERT INTO download_pending(token,md5,serial,plan) VALUES (?,?,?,'private-download-plan')",
+        params![random_id()?, random_id()?, serial],
+    )?;
+    let resume = format!("ready/resume-{serial}");
+    let partial = rt.home.join(&resume);
+    fs::create_dir_all(&partial)?;
+    fs::write(partial.join("file.part"), b"partial")?;
+    let snapshot = scan(&rt, &root, &Catalog::default())?;
+    assert!(!snapshot.data.files.keys().any(|p| p.starts_with("ready/")));
+    let bytes = B64.decode(&snapshot.data.metadata["library.sqlite"])?;
+    assert!(!bytes
+        .windows(b"private-download-plan".len())
+        .any(|b| b == b"private-download-plan"));
+    let cfg = Config {
+        paused: false,
+        unpaired: false,
+        id: random_id()?,
+        name: "offline".into(),
+        address: "https://example.invalid".into(),
+        path: None,
+    };
+    let work = stage(&root, &cfg, &State::default(), &snapshot.data, None)?;
+    let restored = root.join(work);
+    assert!(!restored.join(resume).exists());
+    let copy = Connection::open_with_flags(
+        restored.join("library.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    assert!(!copy.table_exists(None, "download_pending")?);
+    for table in ["ready", "ready_hash"] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        assert_eq!(copy.query_row(&sql, [], |r| r.get::<_, i64>(0))?, 0);
+        assert_eq!(source.query_row(&sql, [], |r| r.get::<_, i64>(0))?, 1);
+    }
+    assert_eq!(
+        copy.query_row("SELECT value FROM shelf", [], |r| r.get::<_, String>(0))?,
+        "true"
+    );
+    assert_eq!(
+        source.query_row("SELECT plan FROM download_pending", [], |r| r
+            .get::<_, String>(0))?,
+        "private-download-plan"
+    );
+    assert_eq!(fs::read(partial.join("file.part"))?, b"partial");
+    Ok(())
 }

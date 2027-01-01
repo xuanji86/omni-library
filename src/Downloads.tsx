@@ -7,7 +7,19 @@ import type { DownloadRequest, Edition, PanelProps } from './api'
 import { Modal } from './ui'
 import { ProviderPanel, SourceSettings } from './DownloadsSources'
 import type { SearchTarget } from './DownloadsSources'
-import { active, history, live, ready, reconcile, restartHistory, updateStatuses } from './DownloadsQueue'
+import {
+  active,
+  downloadMessage,
+  fallbackNotice,
+  history,
+  live,
+  pending,
+  quotaWarning,
+  ready,
+  reconcile,
+  restartHistory,
+  updateStatuses,
+} from './DownloadsQueue'
 import type { Hit, Job, JobStatus } from './DownloadsQueue'
 import './downloads.css'
 
@@ -28,6 +40,7 @@ function stateText(job: Job) {
       starting: '正在加入队列',
       queued: '排队中',
       running: '正在下载并校验',
+      retrying: '等待重试',
       cancelled: '已取消',
       expired: '已过期或任务中断',
       failed: '下载失败',
@@ -52,7 +65,13 @@ function Progress({ status, t }: { status: JobStatus; t: ReturnType<typeof trans
       <div className="dl-lane" key={i}>
         <div className="line">
           <small className="dl-clip grow">{m.name}</small>
-          <small>{m.failed ? t('失败') : m.received === 0 ? t('连接中') : size(m.speed) + '/s'}</small>
+          <small>
+            {m.failed
+              ? downloadMessage(m.reason || '失败', t)
+              : m.received === 0
+                ? t('连接中')
+                : size(m.speed) + '/s'}
+          </small>
           <small>{percent.toFixed(1)}%</small>
         </div>
         <progress max="100" value={percent} aria-label={m.name} />
@@ -127,7 +146,12 @@ export function Downloads(props: DownloadProps) {
               !/^[0-9a-f]{32}$/.test(item.id) ||
               typeof item.file?.md5 !== 'string' ||
               typeof item.file?.格式 !== 'string' ||
-              typeof item.status?.state !== 'string',
+              typeof item.status?.state !== 'string' ||
+              (item.status.failures != null &&
+                (!Array.isArray(item.status.failures) ||
+                  item.status.failures.some(
+                    (f) => typeof f?.name !== 'string' || typeof f?.reason !== 'string',
+                  ))),
           )
         )
           throw Error(t('下载记录格式无效，未覆盖历史文件。'))
@@ -171,14 +195,31 @@ export function Downloads(props: DownloadProps) {
     }
   }
 
+  async function retryNow(id: string) {
+    if (locks.current.has(id)) return
+    locks.current.add(id)
+    setBusy([...locks.current])
+    try {
+      // Wake the existing mirror task. Enqueuing a new one could use provider quota.
+      const result = await api<{ jobs: Record<string, JobStatus> }>('jobs', { tokens: [id], retryNow: true })
+      if (current.current.some((j) => j.id === id && j.status.state === 'retrying'))
+        commit(updateStatuses(current.current, result.jobs))
+    } catch (e) {
+      notify(String(e))
+    } finally {
+      locks.current.delete(id)
+      setBusy([...locks.current])
+    }
+  }
+
   async function enqueue(
     file: Edition,
     title: string,
     workID?: number,
     editionCode?: string,
-    ticket?: string,
+    source?: { ticket: string } | { mirrorsOnly: true },
   ) {
-    const existing = current.current.find((j) => j.file.md5 === file.md5 && (active(j) || ready(j)))
+    const existing = current.current.find((j) => j.file.md5 === file.md5 && (pending(j) || ready(j)))
     if (existing) {
       if (ready(existing)) await finish(existing, 'save')
       else notify(t('此文件已在下载队列中。'))
@@ -188,13 +229,14 @@ export function Downloads(props: DownloadProps) {
       b.toString(16).padStart(2, '0'),
     ).join('')
     const { mirror, parallel, timeout, autoCollect } = data.settings
+    const route = source && 'ticket' in source ? source : { md5: file.md5, mirror, ...source }
     const job: Job = {
       id,
       title,
       file,
       workID,
       editionCode,
-      zDirect: !!ticket,
+      zDirect: 'ticket' in route,
       created: Date.now(),
       needsSave: !remote && !ios,
       needsImport: autoCollect,
@@ -202,23 +244,22 @@ export function Downloads(props: DownloadProps) {
     }
     // Persist the recovery token before starting a request that may consume quota.
     const recorded = await commit([job, ...current.current])
-    const pending = () => current.current.some((j) => j.id === id && active(j))
-    if (!pending()) return false
+    const stillActive = () => current.current.some((j) => j.id === id && active(j))
+    if (!stillActive()) return false
     if (!recorded) {
       update(id, { status: { state: 'failed', error: '未能保存领取凭证，下载未启动' } })
       return false
     }
     try {
-      const route = ticket ? { ticket } : { md5: file.md5, mirror }
       await api('enqueue', { ...route, parallel, timeout, token: id })
-      if (!pending()) {
+      if (!stillActive()) {
         await api('jobs', { tokens: [id], cancel: true })
         return false
       }
       update(id, { status: { state: 'queued' } })
       return true
     } catch (e) {
-      if (pending()) update(id, { status: { state: 'failed', error: String(e) } })
+      if (stillActive()) update(id, { status: { state: 'failed', error: String(e) } })
       notify(String(e))
       return false
     }
@@ -271,39 +312,47 @@ export function Downloads(props: DownloadProps) {
     return () => clearTimeout(timeout)
   }, [loaded, jobs])
 
-  // Poll only active tokens. Use the newest queue when reducing an old reply.
+  // Delayed retries run in the backend. Only poll for state, never replay enqueue.
   const polling = jobs.some((j) => active(j) && j.status.state !== 'starting')
+  const waiting = jobs.some((j) => j.status.state === 'retrying')
   useEffect(() => {
-    if (!polling) return
+    if (!polling && !waiting) return
     let stopped = false,
       timer: number
     async function poll() {
-      const tokens = current.current
-        .filter((j) => active(j) && j.status.state !== 'starting')
-        .slice(0, 100)
-        .map((j) => j.id)
-      if (!tokens.length) return
+      const tracked = current.current.filter((j) => pending(j) && j.status.state !== 'starting').slice(0, 100)
+      if (!tracked.length) return
+      const observed = new Map(tracked.map((job) => [job.id, job.status]))
       try {
-        const reply = await api<{ jobs: Record<string, JobStatus> }>('jobs', { tokens })
+        const reply = await api<{ jobs: Record<string, JobStatus> }>('jobs', { tokens: [...observed.keys()] })
         if (stopped) return
         const previous = current.current
-        const next = updateStatuses(previous, reply.jobs)
-        const changed = next.some((j, i) => j.status.state !== previous[i].status.state)
+        const next = updateStatuses(previous, reply.jobs, observed)
+        const changed = next.some(
+          (j, i) =>
+            j.status.state !== previous[i].status.state || j.status.retryAt !== previous[i].status.retryAt,
+        )
         commit(next, changed)
-        if (next.some((j, i) => j.status.state === 'review' && active(previous[i])))
+        if (next.some((j, i) => j.status.state === 'review' && pending(previous[i])))
           notify(t('请在下载中心核对备用版本。'))
         setError((old) => (old.startsWith(t('无法更新进度：')) ? '' : old))
       } catch (e) {
         if (!stopped) setError(t('无法更新进度：') + e)
       }
-      if (!stopped) timer = window.setTimeout(poll, 600)
+      if (!stopped) {
+        const nextRetry = Math.min(...tracked.map((j) => (j.status.retryAt ?? 0) * 1000))
+        timer = window.setTimeout(
+          poll,
+          polling ? 600 : Math.max(600, Math.min(15000, nextRetry - Date.now())),
+        )
+      }
     }
     void poll()
     return () => {
       stopped = true
       clearTimeout(timer)
     }
-  }, [polling])
+  }, [polling, waiting])
 
   async function finish(job: Job, mode: 'auto' | 'save' | 'collect') {
     const id = job.id
@@ -373,6 +422,18 @@ export function Downloads(props: DownloadProps) {
   }, [jobs, loaded, busy])
 
   const searching = showResults && query && panel !== null
+  function findEditions(job: Job) {
+    if (!job.workID) return
+    search({
+      wid: job.workID,
+      title: job.title,
+      code: job.editionCode || 'eng',
+      format: job.file.格式,
+      candidates: job.status.state === 'review' ? job.status.candidates : undefined,
+      previous: job.status.state === 'review' ? job.id : undefined,
+    })
+    results(true)
+  }
   function dismiss() {
     results(false)
     search(null)
@@ -382,7 +443,7 @@ export function Downloads(props: DownloadProps) {
     const hash = hit.md5 ?? hit.sha256
     if (!query || !hash) throw Error(t('候选缺少文件摘要'))
     const file: Edition = { md5: hash, 格式: hit.ext, 大小: hit.size }
-    const started = await enqueue(file, hit.title, query.wid, query.code, hit.ticket)
+    const started = await enqueue(file, hit.title, query.wid, query.code, { ticket: hit.ticket })
     if (started && query.previous) {
       const previous = current.current.find((j) => j.id === query.previous)
       if (previous) await cancel(previous, true)
@@ -411,7 +472,7 @@ export function Downloads(props: DownloadProps) {
           t={t}
           key={query?.previous || query?.wid || 'account'}
           query={searching ? query : null}
-          format={data.settings.format}
+          format={query?.format ?? data.settings.format}
           onDownload={downloadHit}
           close={dismiss}
         />
@@ -439,6 +500,10 @@ export function Downloads(props: DownloadProps) {
           {jobs.map((job) => {
             const { id, title, file, status } = job
             const review = status.state === 'review' && live(job)
+            const delayed = status.state === 'retrying'
+            const canFind = status.state === 'failed' && !!job.workID
+            const fallback = fallbackNotice(status)
+            const uncertain = fallback === quotaWarning || status.error === quotaWarning
             const saved = job.saved
             const locked = busy.includes(id)
             return (
@@ -458,8 +523,33 @@ export function Downloads(props: DownloadProps) {
                     .filter(Boolean)
                     .join(' · ')}
                 </small>
-                <p>{t(stateText(job))}</p>
+                {delayed && status.retryAt != null && status.retry != null && (
+                  <strong className="dl-retry" role="status">
+                    {t('下次重试')} {new Date(status.retryAt * 1000).toLocaleTimeString()}
+                    {' · '}
+                    {t('第 {n}/3 次重试').replace('{n}', String(status.retry))}
+                  </strong>
+                )}
+                <p className={status.error === quotaWarning ? 'dl-error' : undefined}>
+                  {downloadMessage(stateText(job), t)}
+                </p>
+                {fallback && fallback !== status.error && (
+                  <small className={uncertain ? 'dl-error' : undefined}>{t(fallback)}</small>
+                )}
                 {active(job) && <Progress status={status} t={t} />}
+                {!!status.failures?.length && !active(job) && (
+                  <details className="dl-failures">
+                    <summary>
+                      {t('来源失败详情')} ({status.failures.length})
+                    </summary>
+                    {status.failures.map((failure, i) => (
+                      <small className="between" key={i}>
+                        <span>{failure.name}</span>
+                        <span>{downloadMessage(failure.reason, t)}</span>
+                      </small>
+                    ))}
+                  </details>
+                )}
                 {job.localFile && (
                   <small className="line" title={job.localFile}>
                     <Check />
@@ -469,25 +559,15 @@ export function Downloads(props: DownloadProps) {
                 {job.saveError && <p className="dl-error">{t(job.saveError)}</p>}
                 {job.importError && <p className="dl-error">{t(job.importError)}</p>}
                 <fieldset disabled={locked} className="line dl-wrap">
-                  {active(job) ? (
-                    <button onClick={() => cancel(job)}>{t('取消下载')}</button>
+                  {pending(job) ? (
+                    <>
+                      {delayed && <button onClick={() => retryNow(id)}>{t('立即重试')}</button>}
+                      <button onClick={() => cancel(job)}>{t('取消下载')}</button>
+                    </>
                   ) : (
                     <>
                       {review && job.workID ? (
-                        <button
-                          onClick={() => {
-                            search({
-                              wid: job.workID!,
-                              title,
-                              code: job.editionCode || 'eng',
-                              candidates: status.candidates,
-                              previous: id,
-                            })
-                            results(true)
-                          }}
-                        >
-                          {t('核对版本')}
-                        </button>
+                        <button onClick={() => findEditions(job)}>{t('核对版本')}</button>
                       ) : ready(job) ? (
                         <>
                           <button onClick={() => finish(job, 'save')}>{t('另存为…')}</button>
@@ -496,11 +576,19 @@ export function Downloads(props: DownloadProps) {
                           )}
                         </>
                       ) : job.zDirect ? (
-                        <small>{t('请回到书目重新搜索版本')}</small>
+                        !canFind && <small>{t('请回到书目重新搜索版本')}</small>
                       ) : (
-                        <button onClick={() => enqueue(file, title, job.workID, job.editionCode)}>
-                          {t('重试')}
+                        <button
+                          title={t('仅重试普通镜像，不消耗账号配额')}
+                          onClick={() =>
+                            enqueue(file, title, job.workID, job.editionCode, { mirrorsOnly: true })
+                          }
+                        >
+                          {t(uncertain ? '仅重试普通镜像' : '重试')}
                         </button>
+                      )}
+                      {canFind && (
+                        <button onClick={() => findEditions(job)}>{t('在 Z-Library 查找版本')}</button>
                       )}
                       {saved && (
                         <button
