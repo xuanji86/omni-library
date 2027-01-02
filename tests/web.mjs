@@ -457,6 +457,24 @@ try {
         })
         window.report = (state, since = 0) =>
           window.nativeEvent('audio-link', { play: window.plays.at(-1).split('=')[1], state, since })
+        const session = navigator.mediaSession
+        const bind = session.setActionHandler.bind(session)
+        window.commands = {}
+        session.setActionHandler = (action, handler) => {
+          bind(action, handler)
+          window.commands[action] = handler
+        }
+        // In iOS the last element to play or pause can become Now Playing.
+        window.audioOrder = []
+        for (const method of ['play', 'pause']) {
+          const original = HTMLMediaElement.prototype[method]
+          HTMLMediaElement.prototype[method] = function () {
+            const chapter = this === document.querySelector('.ab-player audio')
+            if (chapter && method === 'play') window.canPauseBeforePlay = !!window.commands.pause
+            window.audioOrder.push((chapter ? 'chapter ' : 'silence ') + method)
+            return original.call(this)
+          }
+        }
       })
       await p.goto(origin)
       const btn = (name) => p.getByRole('button', { name, exact: true })
@@ -479,6 +497,7 @@ try {
       const trouble = p.locator('.ab-lost')
       await btn('暂停').waitFor()
       await moving(3)
+      assert(await p.evaluate(() => window.canPauseBeforePlay), 'pause must be bound during chapter loading')
       assert.equal((await state()).controls, false, 'WebKit controls can stay blank')
       assert.match(await p.evaluate(() => window.plays[0]), /^omnimedia:\/\/localhost\/remote-\w+-\d+\?play=/)
       for (const name of ['暂停', '上一章', '下一章']) {
@@ -487,7 +506,11 @@ try {
       }
 
       // A late block stops the clock where the sound stopped, without a word.
-      await p.evaluate(() => window.report('late', 1500))
+      await p.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        window.audioOrder.length = 0
+        window.report('late', 1500)
+      })
       await p.waitForFunction(() => document.querySelector('.ab-player audio').paused)
       const place = Number(await p.getByLabel('播放进度').inputValue())
       assert(place < (await state()).time - 1.2, 'the place must go back to the last sound')
@@ -501,6 +524,21 @@ try {
       await trouble.waitFor({ state: 'detached' })
       await moving(place + 0.5)
       assert((await state()).time < place + 4, 'nothing may be skipped')
+      assert.deepEqual(
+        await p.evaluate(() => window.audioOrder),
+        ['chapter pause', 'silence play', 'silence pause', 'chapter play'],
+        'the paused keepalive must not replace the playing chapter in Now Playing',
+      )
+      await p.evaluate(() => {
+        window.report('late')
+        window.commands.stop()
+        window.report('ok')
+        delete document.hidden
+      })
+      await btn('播放').waitFor()
+      assert((await state()).paused)
+      await p.evaluate(() => window.commands.play())
+      await moving(place + 1)
       assert.equal(
         await p.evaluate(() => window.plays.length),
         1,

@@ -214,6 +214,56 @@ test('a dead link shows, keeps the place and continues where the sound stopped',
   assert.deepEqual(s.skipped(), [])
 })
 
+test('only a current, unpaused request can take Now Playing back from background silence', () => {
+  const w = world(random(11))
+  const pending = []
+  const order = []
+  const play = w.element.play.bind(w.element)
+  w.element.play = () => {
+    order.push('chapter')
+    return play()
+  }
+  const player = steadyAudio(w.element, {
+    open: () => ({ url: 'book', play: 'book' }),
+    offset: 0,
+    quiet: (_, then) => pending.push(then),
+    beforePlay: () => order.push('stop silence'),
+    show() {},
+    save() {},
+    end: assert.fail,
+    fail: assert.fail,
+  })
+  for (let i = 0; i < 30; i++) w.step(0.1)
+  const command = (key) => w.listeners[key]({ preventDefault() {} })
+  command('pausecommand')
+  pending.shift()()
+  assert.deepEqual(order, [])
+  command('playcommand')
+  player.link({ play: 'book', state: 'late', since: 1500 })
+  pending.shift()()
+  assert.deepEqual(order, [])
+  player.link({ play: 'book', state: 'ok', since: 0 })
+  pending.shift()()
+  assert.deepEqual(order, ['stop silence', 'chapter'])
+  command('pausecommand')
+  command('playcommand')
+  player.close()
+  pending.shift()()
+  assert.deepEqual(order, ['stop silence', 'chapter'])
+})
+
+test('pause wins over a system resume whose playing event is still queued', () => {
+  const s = session(random(12))
+  s.run(5)
+  s.player.toggle()
+  s.run(1)
+  const place = s.view.position
+  void s.w.element.play()
+  s.w.listeners.pausecommand({ preventDefault() {} })
+  s.run(3)
+  assert.deepEqual([s.view.phase, s.w.element.paused, s.view.position], ['paused', true, place])
+})
+
 test('sound never starts by itself after a long outage', () => {
   for (const [minutes, phase] of [
     [4, 'playing'],

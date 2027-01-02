@@ -35,6 +35,8 @@ type Options = {
   held?: () => boolean
   /** Calls back when everything the element asked for has arrived. */
   quiet?: (play: string, then: () => void) => void
+  /** Synchronous handoff from background silence to this chapter. */
+  beforePlay?: () => void
   /** Calls back when WebKit is done with its part of a play command. */
   settle?: (then: () => void) => void
   rate?: () => number
@@ -55,6 +57,7 @@ export function steadyAudio(
     wait,
     held,
     quiet = (_, then) => then(),
+    beforePlay,
     settle = (then) => void setTimeout(then, 100),
     rate = () => 1,
     now = Date.now,
@@ -120,6 +123,7 @@ export function steadyAudio(
     const mine = ++turn
     quiet(play, () => {
       if (closed || mine !== turn || phase !== 'loading' || down || !el.paused) return
+      beforePlay?.()
       el.play().catch((e) => {
         // Pausing or loading again also rejects the promise.
         if (closed || mine !== turn || !el.paused || phase === 'lost' || e?.name === 'AbortError') return
@@ -241,7 +245,8 @@ export function steadyAudio(
     // From the lock screen, headphones or the car.
     pausecommand(e) {
       e.preventDefault()
-      if (phase !== 'paused') halt()
+      // A system resume can unpause the element before its playing event.
+      if (phase !== 'paused' || !el.paused) halt()
     },
     seekcommand(e) {
       e.preventDefault()

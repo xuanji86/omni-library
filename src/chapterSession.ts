@@ -1,6 +1,6 @@
 // Keep WebKit's media element as the only source of playback state and time.
-// Register commands once it starts: on iOS the first play installs defaults
-// that can otherwise replace the car's next/previous chapter controls.
+// Accept pause even while the next chapter loads. Rebind on first play because
+// iOS installs defaults that can replace the car's next/previous controls.
 export function chapterSession(
   audio: HTMLAudioElement,
   metadata: MediaMetadataInit,
@@ -31,17 +31,19 @@ export function chapterSession(
     set('play', () => {
       if (free('playcommand')) void audio.play().catch(() => {})
     })
-    set('pause', () => {
+    const pause = () => {
       if (free('pausecommand')) audio.pause()
-    })
+    }
+    set('pause', pause)
+    set('stop', pause)
     set('seekto', ({ seekTime }) => {
       if (seekTime == null || !Number.isFinite(seekTime) || !Number.isFinite(audio.duration)) return
       if (free('seekcommand', seekTime)) audio.currentTime = Math.max(0, Math.min(seekTime, audio.duration))
     })
   }
+  bind()
   if (audio.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
     audio.addEventListener('playing', bind, { once: true })
-  else bind()
   return () => {
     active = false
     audio.removeEventListener('playing', bind)

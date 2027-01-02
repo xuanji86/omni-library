@@ -16,9 +16,11 @@ const quiet = (play: string, then: () => void) => void invoke('audio_quiet', { p
 // iOS suspends a page in the background that makes no sound, and then nobody
 // hears the network come back. Silence keeps it awake while the chapter waits.
 let silence: HTMLAudioElement | undefined
-let waiting = false
+let waiting: HTMLAudioElement | null = null
 function hush() {
-  if (!waiting || !document.hidden) return
+  // Seeking and settling a play command also report loading. Starting another
+  // element then would take Now Playing away from the running chapter.
+  if (!waiting?.paused || !document.hidden || (silence && !silence.paused)) return
   if (!silence) {
     const rate = 8000
     const bytes = new Uint8Array(44 + rate * 28).fill(128)
@@ -70,8 +72,11 @@ export function usePhoneAudio(t: (s: string) => string, el: RefObject<HTMLAudioE
     const audio = el.current!
     const targets = (e: Event) => find((e as Event & { availability?: string }).availability === 'available')
     audio.addEventListener('webkitplaybacktargetavailabilitychanged', targets)
+    // The link can fail again between play() and the first audible frame.
+    audio.addEventListener('pause', hush)
     return () => {
       audio.removeEventListener('webkitplaybacktargetavailabilitychanged', targets)
+      audio.removeEventListener('pause', hush)
       stop()
       void link.then((off) => off())
     }
@@ -103,8 +108,13 @@ export function usePhoneAudio(t: (s: string) => string, el: RefObject<HTMLAudioE
       save,
       end: finish(end),
       fail: finish(fail),
+      beforePlay: () => {
+        // Pausing silence AFTER the chapter starts leaves iOS reporting the
+        // paused 28s track. The car then sends Play when asked to pause.
+        if (silence && !silence.paused) silence.pause()
+      },
       wait: (on) => {
-        waiting = on
+        waiting = on ? el.current : null
         if (on) hush()
         // Like a play command, stopping it is safe only when all data is there (see steadyAudio).
         else if (silence && !silence.paused)
